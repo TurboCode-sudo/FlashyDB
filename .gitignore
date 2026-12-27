@@ -1,0 +1,37 @@
+# Build artifacts (Cargo.lock is intentionally tracked for binary builds)
+/target/
+*.pdb
+
+# Sensitive local state and credentials
+*.vault
+*.key
+session.json
+.flashydb/
+.env
+.env.*
+!.env.example
+
+# Local databases / scratch exports
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+*.csv
+
+# Editor & IDE directories
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+
+# Crash dumps and logs
+*.log
+core.*

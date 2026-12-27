@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" fill="none">
+  <defs>
+    <linearGradient id="canvasBg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="50%" stop-color="#0B1120"/>
+      <stop offset="100%" stop-color="#080C18"/>
+    </linearGradient>
+
+    <radialGradient id="meshCyan" cx="18%" cy="24%" r="48%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#0284C7" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="meshIndigo" cx="84%" cy="22%" r="46%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#4F46E5" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="meshViolet" cx="56%" cy="92%" r="45%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+
+    <pattern id="gridPattern" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" stroke="#E2E8F0" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+
+    <linearGradient id="gridMaskGrad" x1="600" y1="0" x2="600" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+    </linearGradient>
+
+    <mask id="gridFade">
+      <rect width="1200" height="360" fill="url(#gridMaskGrad)"/>
+    </mask>
+
+    <linearGradient id="cardFill" x1="64" y1="42" x2="1136" y2="318" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.085"/>
+      <stop offset="50%" stop-color="#CBD5E1" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.07"/>
+    </linearGradient>
+
+    <linearGradient id="cardRim" x1="64" y1="42" x2="1136" y2="318" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.45"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="70%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <linearGradient id="cardSheen" x1="600" y1="42" x2="600" y2="148" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="titleGrad" x1="290" y1="112" x2="620" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="58%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#A5B4FC"/>
+    </linearGradient>
+
+    <!-- Embedded logo mark gradients -->
+    <linearGradient id="logoBg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17213A"/>
+      <stop offset="52%" stop-color="#0D1324"/>
+      <stop offset="100%" stop-color="#080C17"/>
+    </linearGradient>
+    <radialGradient id="logoOrbC" cx="26%" cy="22%" r="60%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.44"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="logoOrbI" cx="80%" cy="82%" r="62%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="logoRim" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.65"/>
+      <stop offset="45%" stop-color="#38BDF8" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="logoTop" x1="34" y1="30" x2="94" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="logoSide" x1="34" y1="38" x2="94" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#3B82F6" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="logoPrism" x1="74" y1="36" x2="100" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="42%" stop-color="#67E8F9"/>
+      <stop offset="100%" stop-color="#A5B4FC"/>
+    </linearGradient>
+
+    <clipPath id="cardClip">
+      <rect x="64" y="42" width="1072" height="276" rx="28"/>
+    </clipPath>
+    <clipPath id="logoClip">
+      <rect x="6" y="6" width="116" height="116" rx="28"/>
+    </clipPath>
+    <filter id="cardShadow" x="30" y="20" width="1140" height="330" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#020617" flood-opacity="0.65"/>
+    </filter>
+  </defs>
+
+  <!-- Midnight mesh background -->
+  <rect width="1200" height="360" fill="url(#canvasBg)"/>
+  <rect width="1200" height="360" fill="url(#meshCyan)"/>
+  <rect width="1200" height="360" fill="url(#meshIndigo)"/>
+  <rect width="1200" height="360" fill="url(#meshViolet)"/>
+
+  <!-- Subtle architectural grid -->
+  <rect width="1200" height="360" fill="url(#gridPattern)" mask="url(#gridFade)"/>
+
+  <!-- Soft ambient decorative arcs behind the card -->
+  <circle cx="1040" cy="70" r="140" stroke="#38BDF8" stroke-opacity="0.08" stroke-width="1"/>
+  <circle cx="1040" cy="70" r="190" stroke="#818CF8" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Translucent liquid-glass hero card -->
+  <g filter="url(#cardShadow)">
+    <g clip-path="url(#cardClip)">
+      <rect x="64" y="42" width="1072" height="276" rx="28" fill="#0B1120" fill-opacity="0.58"/>
+      <rect x="64" y="42" width="1072" height="276" rx="28" fill="url(#cardFill)"/>
+      <!-- Top specular wash -->
+      <path d="M64 70C64 54.536 76.536 42 92 42H1108C1123.46 42 1136 54.536 1136 70V116C900 154 300 154 64 116V70Z" fill="url(#cardSheen)"/>
+      <!-- Subtle refractive diagonal highlight -->
+      <path d="M840 -10L1030 -10L860 360L670 360Z" fill="#FFFFFF" fill-opacity="0.025"/>
+      <path d="M960 -10L1010 -10L840 360L790 360Z" fill="#67E8F9" fill-opacity="0.03"/>
+    </g>
+    <rect x="64.75" y="42.75" width="1070.5" height="274.5" rx="27.25" stroke="url(#cardRim)" stroke-width="1.5"/>
+    <rect x="69" y="47" width="1062" height="266" rx="23" stroke="#FFFFFF" stroke-opacity="0.055" stroke-width="1"/>
+  </g>
+
+  <!-- Logo Mark inside card (left) -->
+  <g transform="translate(116 102) scale(1.22)">
+    <g clip-path="url(#logoClip)">
+      <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#logoBg)"/>
+      <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#logoOrbC)"/>
+      <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#logoOrbI)"/>
+      <path d="M6 34C6 18.536 18.536 6 34 6H94C109.464 6 122 18.536 122 34V38C98 52 34 52 6 38V34Z" fill="#FFFFFF" fill-opacity="0.14"/>
+    </g>
+    <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="27.25" stroke="url(#logoRim)" stroke-width="1.5"/>
+    <path d="M32 69V85C32 91.075 46.327 96 64 96C81.673 96 96 91.075 96 85V69C96 75.075 81.673 80 64 80C46.327 80 32 75.075 32 69Z" fill="url(#logoSide)" fill-opacity="0.72"/>
+    <path d="M32 69V85C32 91.075 46.327 96 64 96C81.673 96 96 91.075 96 85V69" stroke="#BAE6FD" stroke-opacity="0.45" stroke-width="1.4"/>
+    <path d="M32 53V67C32 73.075 46.327 78 64 78C81.673 78 96 73.075 96 67V53C96 59.075 81.673 64 64 64C46.327 64 32 59.075 32 53Z" fill="url(#logoSide)" fill-opacity="0.86"/>
+    <path d="M32 53V67C32 73.075 46.327 78 64 78C81.673 78 96 73.075 96 67V53" stroke="#E0F2FE" stroke-opacity="0.52" stroke-width="1.4"/>
+    <path d="M32 39V51C32 57.075 46.327 62 64 62C81.673 62 96 57.075 96 51V39C96 45.075 81.673 50 64 50C46.327 50 32 45.075 32 39Z" fill="url(#logoSide)"/>
+    <ellipse cx="64" cy="39" rx="32" ry="11" fill="url(#logoTop)"/>
+    <ellipse cx="64" cy="39" rx="31.2" ry="10.2" stroke="#F0F9FF" stroke-opacity="0.72" stroke-width="1.3"/>
+    <path d="M84.5 29L68.5 57.5H80L71.5 92.5L97.5 53.5H83.5L84.5 29Z" fill="url(#logoPrism)" stroke="#0A1020" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Title & Tagline -->
+  <text x="308" y="160"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
+        font-size="68"
+        font-weight="700"
+        letter-spacing="-1.6"
+        fill="url(#titleGrad)">FlashyDB</text>
+
+  <text x="310" y="200"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
+        font-size="20"
+        font-weight="400"
+        fill="#B8C5D9">Fast, native, zero-Chromium liquid-glass database client in Rust.</text>
+
+  <!-- Feature Pills -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="600">
+    <!-- PostgreSQL -->
+    <rect x="310" y="228" width="112" height="34" rx="17" fill="#38BDF8" fill-opacity="0.12" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="328" cy="245" r="4" fill="#38BDF8"/>
+    <text x="340" y="250" fill="#E0F2FE">PostgreSQL</text>
+
+    <!-- MySQL -->
+    <rect x="434" y="228" width="88" height="34" rx="17" fill="#818CF8" fill-opacity="0.12" stroke="#818CF8" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="452" cy="245" r="4" fill="#818CF8"/>
+    <text x="464" y="250" fill="#E0E7FF">MySQL</text>
+
+    <!-- SQLite -->
+    <rect x="534" y="228" width="84" height="34" rx="17" fill="#22D3EE" fill-opacity="0.12" stroke="#22D3EE" stroke-opacity="0.38" stroke-width="1"/>
+    <circle cx="552" cy="245" r="4" fill="#22D3EE"/>
+    <text x="564" y="250" fill="#CFFAFE">SQLite</text>
+
+    <!-- Rust -->
+    <rect x="630" y="228" width="76" height="34" rx="17" fill="#F8FAFC" fill-opacity="0.08" stroke="#F8FAFC" stroke-opacity="0.24" stroke-width="1"/>
+    <circle cx="648" cy="245" r="4" fill="#CBD5E1"/>
+    <text x="660" y="250" fill="#F1F5F9">Rust</text>
+
+    <!-- Zero Chromium -->
+    <rect x="718" y="228" width="138" height="34" rx="17" fill="#34D399" fill-opacity="0.11" stroke="#34D399" stroke-opacity="0.36" stroke-width="1"/>
+    <circle cx="736" cy="245" r="4" fill="#34D399"/>
+    <text x="748" y="250" fill="#D1FAE5">Zero Chromium</text>
+  </g>
+</svg>
