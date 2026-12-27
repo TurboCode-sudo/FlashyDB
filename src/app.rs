@@ -5,7 +5,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use uuid::Uuid;
 
 use crate::db::{DbBridge, DbCommand, DbEvent};
-use crate::glass::{paint_ambient_backdrop, show_glass_box};
+use crate::glass::{paint_accent_glow, paint_ambient_backdrop_rounded, show_glass_box};
 use crate::icons::{Icon, IconCache};
 use crate::model::{
     ActiveConnectionState, ConnectionConfig, DbEngine, GridState, LogEntry, LogLevel,
@@ -14,7 +14,7 @@ use crate::model::{
 };
 use crate::session::{config_dir, load_session, save_session};
 use crate::sql_utils::{generate_ddl, generate_staging_sql};
-use crate::theme::{ThemeId, apply_egui_theme};
+use crate::theme::{ThemeId, apply_egui_theme, with_alpha};
 use crate::ui::console::ConsoleTab;
 use crate::ui::editor::save_export_dialog;
 use crate::ui::{console, dialogs, editor, grid, navigator, topbar};
@@ -52,10 +52,23 @@ pub struct FlashyApp {
     pub vault_error: Option<String>,
 
     last_applied_theme: Option<ThemeId>,
+    #[cfg(target_os = "windows")]
+    last_win_corner_state: Option<(bool, i32, i32, u32)>,
 }
 
 impl FlashyApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.tessellation_options_mut(|o| {
+            o.feathering = true;
+            o.feathering_size_in_pixels = 1.25;
+            o.bezier_tolerance = 0.08;
+            o.round_rects_to_pixels = false;
+        });
+
+        if let Some(rs) = cc.wgpu_render_state.as_ref() {
+            crate::water_shader::init(rs, 4);
+        }
+
         let session = load_session();
         let theme = session.theme;
         let cfg_dir = config_dir();
@@ -114,6 +127,8 @@ impl FlashyApp {
             vault_pw_confirm: String::new(),
             vault_error: None,
             last_applied_theme: None,
+            #[cfg(target_os = "windows")]
+            last_win_corner_state: None,
         };
         app.push_log(LogLevel::Info, "", "FlashyDB initialized.", None, None);
         app
@@ -678,6 +693,14 @@ impl FlashyApp {
 }
 
 impl eframe::App for FlashyApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if cfg!(target_os = "windows") {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            [0.0, 0.0, 0.0, 0.0]
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_db_events();
@@ -688,18 +711,160 @@ impl eframe::App for FlashyApp {
             self.last_applied_theme = Some(self.theme);
         }
 
-        // Paint ambient multi-hue liquid glass backdrop across the entire window
+        // Paint live animated multi-hue liquid glass backdrop.
+        // On Windows, DWM / window region clips native rounded corners cleanly with zero
+        // uncomposited white corner artifacts, so paint the backdrop edge-to-edge (radius 0).
+        // On non-Windows (Linux Wayland/X11), use alpha-transparent rounded corners.
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        #[cfg(target_os = "windows")]
+        let win_radius = {
+            let sz = ctx.content_rect().size();
+            let ppp = ctx.pixels_per_point();
+            self.apply_native_window_corners(maximized, sz, ppp, p.bg_base, !p.is_light);
+            0u8
+        };
+        #[cfg(not(target_os = "windows"))]
+        let win_radius = if maximized { 0u8 } else { 16u8 };
+
+        let time = ctx.input(|i| i.time) as f32;
+
+        // Rotate per-frame non-modal panel rect registry so every glass slab knows
+        // its adjacent neighbors for seamless multi-panel liquid metaball bridges.
+        let curr_key = egui::Id::unique("flashydb_panel_rects_curr");
+        let prev_key = egui::Id::unique("flashydb_panel_rects_prev");
+        ctx.data_mut(|d| {
+            let prev = d.get_temp::<Vec<(egui::Rect, f32)>>(curr_key).unwrap_or_default();
+            d.insert_temp(prev_key, prev);
+            d.insert_temp(curr_key, Vec::<(egui::Rect, f32)>::with_capacity(8));
+        });
+
+        // Update smoothly interpolated cursor state for interactive water optics.
+        let cur_key = egui::Id::unique("flashydb_cursor_state");
+        let raw_cursor = ctx.input(|i| i.pointer.hover_pos());
+        ctx.data_mut(|d| {
+            let (mut smooth_pos, mut speed, _, last_time) = d
+                .get_temp::<(egui::Pos2, f32, bool, f32)>(cur_key)
+                .unwrap_or((raw_cursor.unwrap_or(egui::Pos2::ZERO), 0.0, false, time));
+            let dt = (time - last_time).clamp(0.001, 0.1);
+            let active = if let Some(raw) = raw_cursor {
+                let raw_speed = ((raw - smooth_pos).length() / dt).min(2600.0);
+                smooth_pos += (raw - smooth_pos) * 0.28;
+                speed += (raw_speed - speed) * 0.22;
+                true
+            } else {
+                speed *= 0.85;
+                false
+            };
+            d.insert_temp(cur_key, (smooth_pos, speed, active, time));
+        });
+
         let bg_layer = egui::LayerId::background();
         let bg_painter = ctx.layer_painter(bg_layer);
-        paint_ambient_backdrop(&bg_painter, ctx.content_rect(), &p);
+        let vp_rect = ctx.content_rect();
+        paint_ambient_backdrop_rounded(&bg_painter, vp_rect, &p, time, win_radius);
+
+        // Emit ONE unified `mode: 3` multi-panel water layer so adjacent slabs fuse
+        // seamlessly with zero double borders or seams in the gutters.
+        let mut prev_panels = ctx
+            .data(|d| {
+                d.get_temp::<Vec<(egui::Rect, f32)>>(egui::Id::unique("flashydb_panel_rects_prev"))
+            })
+            .unwrap_or_default();
+        if !prev_panels.is_empty() {
+            prev_panels.sort_by(|a, b| {
+                let aa = a.0.width() * a.0.height();
+                let ab = b.0.width() * b.0.height();
+                ab.total_cmp(&aa)
+            });
+            prev_panels.truncate(5);
+
+            let (panel_0, r_0) = prev_panels[0];
+            let mut other_panels = [(egui::Rect::NOTHING, 0.0f32); 4];
+            let mut other_panel_count = 0u32;
+            for &(pr, prad) in prev_panels.iter().skip(1) {
+                other_panels[other_panel_count as usize] = (pr, prad);
+                other_panel_count += 1;
+            }
+
+            let (smooth_cursor, cursor_speed, cursor_active, _) = ctx
+                .data(|d| {
+                    d.get_temp::<(egui::Pos2, f32, bool, f32)>(egui::Id::unique(
+                        "flashydb_cursor_state",
+                    ))
+                })
+                .unwrap_or((vp_rect.center(), 0.0, false, time));
+
+            // Unified exit-ripple & bulge state across all 5 main slabs.
+            let inside_idx: i32 = if cursor_active {
+                prev_panels
+                    .iter()
+                    .position(|(r, _)| r.contains(smooth_cursor))
+                    .map(|i| i as i32)
+                    .unwrap_or(-1)
+            } else {
+                -1
+            };
+            let uni_key = egui::Id::unique("flashydb_unified_droplet");
+            let (ripple_origin, ripple_age, bulge_strength) = ctx.data_mut(|d| {
+                let (mut last_idx, mut rip_pos, mut rip_time, mut s_strength) = d
+                    .get_temp::<(i32, egui::Pos2, f32, f32)>(uni_key)
+                    .unwrap_or((-1, vp_rect.center(), -10.0, 0.0));
+                if inside_idx != last_idx && cursor_active {
+                    rip_pos = smooth_cursor;
+                    rip_time = time;
+                }
+                last_idx = inside_idx;
+                let dt = time - rip_time;
+                let target_strength = if dt >= 0.0 && dt < 1.1 {
+                    (0.75 * (1.0 + (dt * 10.0).sin() * 0.22) * (-dt * 3.6).exp()).max(0.0)
+                } else if cursor_active {
+                    (cursor_speed / 1200.0).clamp(0.0, 0.45)
+                } else {
+                    0.0
+                };
+                s_strength += (target_strength - s_strength) * 0.22;
+                d.insert_temp(uni_key, (last_idx, rip_pos, rip_time, s_strength));
+                (rip_pos, if dt >= 0.0 { dt } else { 10.0 }, s_strength.clamp(0.0, 1.0))
+            });
+
+            let draw_vp = if win_radius > 0 { vp_rect.shrink(0.5) } else { vp_rect };
+            bg_painter.add(crate::water_shader::make_paint_callback(
+                crate::water_shader::WaterPanelParams {
+                    vp_rect: draw_vp,
+                    panel_rect: draw_vp,
+                    draw_rect: panel_0,
+                    corner_radius: r_0,
+                    time,
+                    mode: 3,
+                    is_light: p.is_light,
+                    bg_base: p.bg_base,
+                    mesh_a: p.mesh_a,
+                    mesh_b: p.mesh_b,
+                    mesh_c: p.mesh_c,
+                    accent: p.accent,
+                    bulge_pos: smooth_cursor,
+                    bulge_strength,
+                    ripple_origin,
+                    ripple_age,
+                    cursor_pos: smooth_cursor,
+                    cursor_speed,
+                    cursor_active,
+                    other_panels,
+                    other_panel_count,
+                },
+            ));
+        }
+
+        // Smooth ~40fps animation loop without pegging CPU
+        ctx.request_repaint_after(std::time::Duration::from_millis(24));
 
         // Top bar
         egui::Panel::top("topbar_panel")
             .frame(egui::Frame::NONE.inner_margin(Margin {
-                left: 10,
-                right: 10,
-                top: 10,
-                bottom: 4,
+                left: 12,
+                right: 12,
+                top: 12,
+                bottom: 6,
             }))
             .show_separator_line(false)
             .show(ui, |ui| {
@@ -714,10 +879,10 @@ impl eframe::App for FlashyApp {
                 .min_size(100.0)
                 .max_size(380.0)
                 .frame(egui::Frame::NONE.inner_margin(Margin {
-                    left: 10,
-                    right: 10,
-                    top: 4,
-                    bottom: 10,
+                    left: 12,
+                    right: 12,
+                    top: 6,
+                    bottom: 12,
                 }))
                 .show_separator_line(false)
                 .show(ui, |ui| {
@@ -732,10 +897,10 @@ impl eframe::App for FlashyApp {
             .min_size(210.0)
             .max_size(480.0)
             .frame(egui::Frame::NONE.inner_margin(Margin {
-                left: 10,
-                right: 4,
-                top: 4,
-                bottom: 8,
+                left: 12,
+                right: 6,
+                top: 6,
+                bottom: 12,
             }))
             .show_separator_line(false)
             .show(ui, |ui| {
@@ -745,10 +910,10 @@ impl eframe::App for FlashyApp {
         // Center unified workspace (SQL Editor + Data Grid tabs)
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(Margin {
-                left: 4,
-                right: 10,
-                top: 4,
-                bottom: 8,
+                left: 6,
+                right: 12,
+                top: 6,
+                bottom: 12,
             }))
             .show(ui, |ui| {
                 self.show_central_workspace(ui, &p);
@@ -758,6 +923,9 @@ impl eframe::App for FlashyApp {
         dialogs::show_connection_dialog(self, &ctx);
         dialogs::show_preview_sql_dialog(self, &ctx);
         dialogs::show_vault_dialogs(self, &ctx);
+
+        // Frameless window edge/corner resize handles (active when not maximized)
+        handle_frameless_resize(&ctx);
     }
 
     fn on_exit(&mut self) {
@@ -765,69 +933,355 @@ impl eframe::App for FlashyApp {
     }
 }
 
+fn lerp_color32(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    egui::Color32::from_rgba_unmultiplied(
+        ch(a.r(), b.r()),
+        ch(a.g(), b.g()),
+        ch(a.b(), b.b()),
+        ch(a.a(), b.a()),
+    )
+}
+
+#[cfg(target_os = "windows")]
+impl FlashyApp {
+    fn apply_native_window_corners(
+        &mut self,
+        maximized: bool,
+        size: egui::Vec2,
+        ppp: f32,
+        bg_base: egui::Color32,
+        is_dark: bool,
+    ) {
+        let pw = (size.x * ppp).round() as i32;
+        let ph = (size.y * ppp).round() as i32;
+        // Win32 COLORREF is 0x00BBGGRR.
+        let colorref =
+            ((bg_base.b() as u32) << 16) | ((bg_base.g() as u32) << 8) | (bg_base.r() as u32);
+        let state = (maximized, pw, ph, colorref);
+        if self.last_win_corner_state == Some(state) || pw <= 0 || ph <= 0 {
+            return;
+        }
+        let ok = win_corners::apply_rounded_corners(
+            maximized,
+            pw,
+            ph,
+            (14.0 * ppp).round() as i32,
+            colorref,
+            is_dark,
+        );
+        if ok {
+            self.last_win_corner_state = Some(state);
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_corners {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    #[repr(C)]
+    struct Margins {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn GetActiveWindow() -> *mut c_void;
+        fn SetWindowRgn(hwnd: *mut c_void, hrgn: *mut c_void, redraw: i32) -> i32;
+        fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
+        fn SetWindowLongW(hwnd: *mut c_void, index: i32, new_long: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut c_void,
+            attr: u32,
+            val: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: *mut c_void, margins: *const Margins) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRoundRectRgn(
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            width_ellipse: i32,
+            height_ellipse: i32,
+        ) -> *mut c_void;
+    }
+
+    const GWL_STYLE: i32 = -16;
+    const WS_BORDER: i32 = 0x0080_0000;
+    const WS_DLGFRAME: i32 = 0x0040_0000;
+    const WS_CAPTION: i32 = WS_BORDER | WS_DLGFRAME;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWCP_DONOTROUND: u32 = 1;
+    const DWMWCP_ROUND: u32 = 2;
+
+    pub fn apply_rounded_corners(
+        maximized: bool,
+        pw: i32,
+        ph: i32,
+        radius_px: i32,
+        border_colorref: u32,
+        is_dark: bool,
+    ) -> bool {
+        let title: Vec<u16> = "FlashyDB\0".encode_utf16().collect();
+        // SAFETY: title is NUL-terminated UTF-16, pointers are valid for the duration of calls.
+        let hwnd = unsafe {
+            let h = FindWindowW(ptr::null(), title.as_ptr());
+            if !h.is_null() { h } else { GetActiveWindow() }
+        };
+        if hwnd.is_null() {
+            return false;
+        }
+
+        unsafe {
+            // Strip WS_CAPTION / WS_BORDER / WS_DLGFRAME so Windows 11 does not draw the 1px white top bevel.
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let stripped = style & !WS_CAPTION;
+            if stripped != style {
+                SetWindowLongW(hwnd, GWL_STYLE, stripped);
+                SetWindowPos(
+                    hwnd,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+
+            // Keep zero non-client frame margins so nothing peeks above y=0.
+            let margins = Margins {
+                cx_left_width: 0,
+                cx_right_width: 0,
+                cy_top_height: 0,
+                cy_bottom_height: 0,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+            let dark_val: u32 = if is_dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&dark_val as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            let pref: u32 = if maximized { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
+            let hr = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&pref as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            // Match both border & caption color attributes to active theme's `bg_base`.
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                (&border_colorref as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                (&border_colorref as *const u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            // Windows 10 fallback when DWMWA_WINDOW_CORNER_PREFERENCE is unsupported.
+            if hr != 0 {
+                if maximized {
+                    SetWindowRgn(hwnd, ptr::null_mut(), 1);
+                } else {
+                    let diam = (radius_px.max(8)) * 2;
+                    let rgn = CreateRoundRectRgn(0, 1, pw + 1, ph + 1, diam, diam);
+                    if !rgn.is_null() {
+                        // System takes ownership of rgn on success.
+                        SetWindowRgn(hwnd, rgn, 1);
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+fn handle_frameless_resize(ctx: &egui::Context) {
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    if maximized {
+        return;
+    }
+    let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let rect = ctx.content_rect();
+    let b = 5.0;
+    let left = pos.x <= rect.left() + b;
+    let right = pos.x >= rect.right() - b;
+    let top = pos.y <= rect.top() + b;
+    let bottom = pos.y >= rect.bottom() - b;
+
+    let dir = match (left, right, top, bottom) {
+        (true, _, true, _) => Some((egui::ResizeDirection::NorthWest, egui::CursorIcon::ResizeNorthWest)),
+        (_, true, true, _) => Some((egui::ResizeDirection::NorthEast, egui::CursorIcon::ResizeNorthEast)),
+        (true, _, _, true) => Some((egui::ResizeDirection::SouthWest, egui::CursorIcon::ResizeSouthWest)),
+        (_, true, _, true) => Some((egui::ResizeDirection::SouthEast, egui::CursorIcon::ResizeSouthEast)),
+        (true, _, _, _) => Some((egui::ResizeDirection::West, egui::CursorIcon::ResizeWest)),
+        (_, true, _, _) => Some((egui::ResizeDirection::East, egui::CursorIcon::ResizeEast)),
+        (_, _, true, _) => Some((egui::ResizeDirection::North, egui::CursorIcon::ResizeNorth)),
+        (_, _, _, true) => Some((egui::ResizeDirection::South, egui::CursorIcon::ResizeSouth)),
+        _ => None,
+    };
+
+    if let Some((resize_dir, cursor)) = dir {
+        ctx.set_cursor_icon(cursor);
+        if ctx.input(|i| i.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(resize_dir));
+        }
+    }
+}
+
 impl FlashyApp {
     fn show_central_workspace(&mut self, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         let mut close_idx: Option<usize> = None;
 
-        show_glass_box(ui, 14, Margin::same(10), p, false, |ui| {
+        show_glass_box(ui, 20, Margin::same(14), p, false, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
 
-            // Unified tab strip
+            // Unified tab strip with smooth hover/active/close animations
+            let ctx = ui.ctx().clone();
+            let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
             ui.horizontal_wrapped(|ui| {
                 for idx in 0..self.tabs.len() {
                     let is_active = idx == self.active_tab;
                     let is_grid = matches!(self.tabs[idx].content, TabContent::TableGrid(_));
                     let icon = if is_grid { Icon::Table } else { Icon::SqlFile };
                     let title = self.tabs[idx].title.clone();
+                    let tab_egui_id = ui.scope_id().with(("workspace_tab", self.tabs[idx].id));
 
-                    let bg = if is_active {
-                        p.accent_soft
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-                    let stroke = if is_active {
-                        Stroke::new(1.0, p.accent)
-                    } else {
-                        Stroke::new(1.0, p.glass_border)
-                    };
-                    egui::Frame::NONE
+                    let prev_rect = ctx.data(|d| d.get_temp::<egui::Rect>(tab_egui_id.with("rect")));
+                    let is_hovered = prev_rect
+                        .and_then(|r| pointer_pos.map(|pos| r.contains(pos)))
+                        .unwrap_or(false);
+
+                    let active_t = ctx.animate_value_with_time(
+                        tab_egui_id.with("active"),
+                        if is_active { 1.0 } else { 0.0 },
+                        0.18,
+                    );
+                    let hover_t = ctx.animate_value_with_time(
+                        tab_egui_id.with("hover"),
+                        if is_hovered { 1.0 } else { 0.0 },
+                        0.14,
+                    );
+
+                    let idle_bg = egui::Color32::TRANSPARENT;
+                    let hover_bg = with_alpha(p.glass_fill_hover, if p.is_light { 185 } else { 110 });
+                    let bg = lerp_color32(
+                        lerp_color32(idle_bg, hover_bg, hover_t * (1.0 - active_t)),
+                        p.accent_soft,
+                        active_t,
+                    );
+                    let border_col = lerp_color32(
+                        lerp_color32(
+                            p.glass_border,
+                            with_alpha(p.accent, 110),
+                            hover_t * 0.65,
+                        ),
+                        p.accent,
+                        active_t,
+                    );
+
+                    if let Some(r) = prev_rect {
+                        let glow_s = (active_t * 0.55 + hover_t * 0.20).clamp(0.0, 0.70);
+                        if glow_s > 0.01 {
+                            paint_accent_glow(ui.painter(), r, 8, p.accent, glow_s);
+                        }
+                    }
+
+                    let icon_col = lerp_color32(
+                        lerp_color32(p.text_secondary, p.text_primary, hover_t),
+                        p.accent,
+                        active_t,
+                    );
+                    let text_col = lerp_color32(p.text_secondary, p.text_primary, (active_t + hover_t * 0.75).min(1.0));
+
+                    let close_alpha = (0.35 + active_t * 0.65 + hover_t * 0.65).clamp(0.0, 1.0);
+                    let close_col = with_alpha(p.text_muted, (p.text_muted.a() as f32 * close_alpha).round() as u8);
+
+                    let tab_resp = egui::Frame::NONE
                         .fill(bg)
-                        .stroke(stroke)
+                        .stroke(Stroke::new(1.0, border_col))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                self.icons.show(
-                                    ui,
-                                    icon,
-                                    13.0,
-                                    if is_active { p.accent } else { p.text_secondary },
-                                );
+                                self.icons.show(ui, icon, 13.0, icon_col);
                                 let lbl = ui.add(
                                     egui::Label::new(
-                                        RichText::new(&title)
-                                            .size(12.0)
-                                            .color(if is_active {
-                                                p.text_primary
-                                            } else {
-                                                p.text_secondary
-                                            }),
+                                        RichText::new(&title).size(12.0).color(text_col),
                                     )
                                     .sense(egui::Sense::click()),
                                 );
-                                if lbl.clicked() {
+                                if lbl.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     self.active_tab = idx;
                                 }
-                                if self.tabs.len() > 1
-                                    && self
-                                        .icons
-                                        .button(ui, Icon::X, 11.0, p.text_muted, "Close tab")
-                                        .clicked()
-                                {
-                                    close_idx = Some(idx);
+                                if self.tabs.len() > 1 {
+                                    let btn = self.icons.button(
+                                        ui,
+                                        Icon::X,
+                                        11.0,
+                                        close_col,
+                                        "Close tab",
+                                    );
+                                    if btn.clicked() {
+                                        close_idx = Some(idx);
+                                    }
                                 }
                             });
-                        });
+                        })
+                        .response;
+
+                    let tab_rect = tab_resp.rect;
+                    ctx.data_mut(|d| d.insert_temp(tab_egui_id.with("rect"), tab_rect));
+
+                    // Allow clicking anywhere on the tab frame (not just label text)
+                    if tab_resp.clicked() {
+                        self.active_tab = idx;
+                    }
                 }
 
                 if self

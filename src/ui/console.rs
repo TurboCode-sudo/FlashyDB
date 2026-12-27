@@ -20,7 +20,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
     let p = app.theme.palette();
     let mut run_from_history: Option<String> = None;
 
-    show_glass_box(ui, 12, Margin::symmetric(10, 7), &p, false, |ui| {
+    show_glass_box(ui, 20, Margin::symmetric(12, 9), &p, false, |ui| {
         ui.set_min_size(vec2(ui.available_width(), ui.available_height()));
 
         // Sleek Log | History segmented pill bar
@@ -28,7 +28,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
             egui::Frame::NONE
                 .fill(p.input_bg)
                 .stroke(Stroke::new(1.0, p.glass_border))
-                .corner_radius(CornerRadius::same(9))
+                .corner_radius(CornerRadius::same(14))
                 .inner_margin(Margin::same(2))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -103,13 +103,14 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                     LogLevel::Warning => ("WARN", p.warning),
                                     LogLevel::Error => ("ERR", p.danger),
                                 };
-                                let row_bg = if i % 2 == 1 {
+                                let base_bg = if i % 2 == 1 {
                                     p.row_odd
                                 } else {
                                     Color32::TRANSPARENT
                                 };
-                                egui::Frame::NONE
-                                    .fill(row_bg)
+                                let row_painter = ui.painter().clone();
+                                let bg_idx = row_painter.add(egui::Shape::Noop);
+                                let fr = egui::Frame::NONE
                                     .corner_radius(CornerRadius::same(5))
                                     .inner_margin(Margin::symmetric(6, 2))
                                     .show(ui, |ui| {
@@ -165,6 +166,22 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                             }
                                         });
                                     });
+                                let t_hov = ui.ctx().animate_bool_with_time(
+                                    ui.make_persistent_id(("log_row_hov", i)),
+                                    ui.rect_contains_pointer(fr.response.rect),
+                                    0.11,
+                                );
+                                let bg = lerp_color(base_bg, p.glass_fill_hover, t_hov);
+                                if bg.a() > 0 {
+                                    row_painter.set(
+                                        bg_idx,
+                                        egui::Shape::rect_filled(
+                                            fr.response.rect,
+                                            CornerRadius::same(5),
+                                            bg,
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
@@ -179,13 +196,14 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                         } else {
                             for (i, entry) in app.session.history.iter().rev().enumerate() {
                                 let st_color = if entry.ok { p.success } else { p.danger };
-                                let row_bg = if i % 2 == 1 {
+                                let base_bg = if i % 2 == 1 {
                                     p.row_odd
                                 } else {
                                     Color32::TRANSPARENT
                                 };
-                                egui::Frame::NONE
-                                    .fill(row_bg)
+                                let row_painter = ui.painter().clone();
+                                let bg_idx = row_painter.add(egui::Shape::Noop);
+                                let fr = egui::Frame::NONE
                                     .corner_radius(CornerRadius::same(5))
                                     .inner_margin(Margin::symmetric(6, 3))
                                     .show(ui, |ui| {
@@ -250,6 +268,22 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                             );
                                         }
                                     });
+                                let t_hov = ui.ctx().animate_bool_with_time(
+                                    ui.make_persistent_id(("hist_row_hov", i)),
+                                    ui.rect_contains_pointer(fr.response.rect),
+                                    0.11,
+                                );
+                                let bg = lerp_color(base_bg, p.glass_fill_hover, t_hov);
+                                if bg.a() > 0 {
+                                    row_painter.set(
+                                        bg_idx,
+                                        egui::Shape::rect_filled(
+                                            fr.response.rect,
+                                            CornerRadius::same(5),
+                                            bg,
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
@@ -262,25 +296,69 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
     }
 }
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Color32::from_rgba_unmultiplied(
+        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
+        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
+        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
+        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
+    )
+}
+
+fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
+    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
+        return;
+    }
+    let inner = rect.shrink(1.0);
+    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
+    let cr = CornerRadius {
+        nw: r.saturating_sub(1),
+        ne: r.saturating_sub(1),
+        sw: 3,
+        se: 3,
+    };
+    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+}
+
 fn segment_pill(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.5);
-    let fg = if active { p.text_primary } else { p.text_secondary };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
-    let pad = vec2(11.0, 3.5);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
+    let pad = vec2(12.0, 4.0);
+    let size = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary)
+        .size()
+        + pad * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(7);
-    if active {
-        ui.painter().rect_filled(rect, cr, p.accent_soft);
+    let t_act = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("act"), active, 0.16);
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+    let cr = CornerRadius::same(12);
+    let fill = lerp_color(
+        lerp_color(Color32::TRANSPARENT, p.glass_fill_hover, t_hov),
+        p.accent_soft,
+        t_act,
+    );
+    if fill.a() > 0 {
+        ui.painter().rect_filled(rect, cr, fill);
+    }
+    if t_act > 0.01 {
+        let gloss_a = (if p.is_light { 62.0 } else { 26.0 } * t_act).clamp(0.0, 255.0) as u8;
+        paint_gloss_top(ui.painter(), rect, 12, gloss_a);
         ui.painter().rect_stroke(
             rect,
             cr,
-            Stroke::new(0.85, with_alpha(p.accent, 115)),
+            Stroke::new(0.85, with_alpha(p.accent, (115.0 * t_act) as u8)),
             StrokeKind::Inside,
         );
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, cr, p.glass_fill_hover);
     }
+    let fg = lerp_color(p.text_secondary, p.text_primary, t_act.max(t_hov * 0.6));
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
     ui.painter().galley(rect.min + pad, galley, fg);
     resp
 }
@@ -306,24 +384,41 @@ fn severity_pill(ui: &mut egui::Ui, text: &str, color: Color32, p: &Palette) {
 
 fn load_pill(ui: &mut egui::Ui, label: &str, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(10.8);
-    let galley = ui
+    let pad = vec2(9.5, 2.8);
+    let text_size = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), font, p.accent);
-    let pad = vec2(8.0, 2.2);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
+        .layout_no_wrap(label.to_owned(), font.clone(), p.accent)
+        .size();
+    let (base_rect, resp) = ui.allocate_exact_size(text_size + pad * 2.0, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(6);
-    ui.painter().rect_filled(
-        rect,
-        cr,
-        with_alpha(p.accent, if resp.hovered() { 42 } else { 24 }),
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+    let t_prs = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("prs"), resp.is_pointer_button_down_on(), 0.08);
+    let rect = base_rect.translate(vec2(0.0, t_prs * 1.0));
+    let cr = CornerRadius::same(12);
+    if t_hov > 0.02 {
+        ui.painter().rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(13),
+            Stroke::new(2.0, with_alpha(p.accent, (30.0 * t_hov) as u8)),
+            StrokeKind::Outside,
+        );
+    }
+    let fill = lerp_color(
+        with_alpha(p.accent, if p.is_light { 22 } else { 26 }),
+        with_alpha(p.accent, if p.is_light { 42 } else { 48 }),
+        t_hov,
     );
-    ui.painter().rect_stroke(
-        rect,
-        cr,
-        Stroke::new(0.8, with_alpha(p.accent, 95)),
-        StrokeKind::Inside,
-    );
+    let border = lerp_color(with_alpha(p.accent, 90), with_alpha(p.accent, 145), t_hov);
+    ui.painter().rect_filled(rect, cr, fill);
+    let gloss_a = if p.is_light { 58.0 } else { 24.0 } + t_hov * 18.0 - t_prs * 12.0;
+    paint_gloss_top(ui.painter(), rect, 12, gloss_a.clamp(0.0, 255.0) as u8);
+    ui.painter()
+        .rect_stroke(rect, cr, Stroke::new(0.8, border), StrokeKind::Inside);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, p.accent);
     ui.painter().galley(rect.min + pad, galley, p.accent);
     resp
 }

@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Margin, RichText, ScrollArea, Sense, Stroke,
+    self, Color32, CornerRadius, CursorIcon, Margin, Rect, RichText, ScrollArea, Sense, Stroke,
     StrokeKind, TextEdit, pos2, vec2,
 };
 use uuid::Uuid;
@@ -161,12 +161,39 @@ pub fn show(
     let p_copy = *p;
 
     let mut apply_autocomplete: Option<String> = None;
+    let te_id = egui::Id::unique(("sql_input_id", tab_id));
+
+    // Intercept autocomplete navigation/accept keys BEFORE TextEdit processes them
+    if editor.show_autocomplete
+        && !editor.autocomplete_items.is_empty()
+        && ui.ctx().memory(|m| m.has_focus(te_id))
+    {
+        let len = editor.autocomplete_items.len();
+        editor.autocomplete_selected = editor.autocomplete_selected.min(len - 1);
+        ui.ctx().input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+            {
+                editor.autocomplete_selected = (editor.autocomplete_selected + 1) % len;
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
+            {
+                editor.autocomplete_selected = (editor.autocomplete_selected + len - 1) % len;
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+            {
+                apply_autocomplete = Some(editor.autocomplete_items[editor.autocomplete_selected].clone());
+            } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                editor.show_autocomplete = false;
+            }
+        });
+    }
 
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(11))
-        .inner_margin(Margin::symmetric(8, 8))
+        .corner_radius(CornerRadius::same(14))
+        .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), editor_h));
             ScrollArea::vertical()
@@ -203,13 +230,24 @@ pub fn show(
                         );
 
                         let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
-                            let mut job = highlight_sql(buf.as_str(), &p_copy, font_size);
+                            let s = buf.as_str();
+                            // Skip expensive syntax highlighting for very large SQL dumps to avoid UI stalls.
+                            let mut job = if s.len() > 25_000 {
+                                egui::text::LayoutJob::simple(
+                                    s.to_owned(),
+                                    egui::FontId::monospace(font_size),
+                                    p_copy.text_primary,
+                                    wrap_width,
+                                )
+                            } else {
+                                highlight_sql(s, &p_copy, font_size)
+                            };
                             job.wrap.max_width = wrap_width;
                             ui.fonts_mut(|f| f.layout_job(job))
                         };
 
                         let te = TextEdit::multiline(&mut editor.sql)
-                            .id_salt(("sql_input", tab_id))
+                            .id(te_id)
                             .font(egui::FontId::monospace(font_size))
                             .code_editor()
                             .lock_focus(true)
@@ -274,11 +312,11 @@ pub fn show(
     // Frosted glass autocomplete suggestion strip (never fights caret focus)
     if editor.show_autocomplete && !editor.autocomplete_items.is_empty() {
         ui.add_space(4.0);
-        let ac_frame = egui::Frame::NONE
+        egui::Frame::NONE
             .fill(p.glass_fill_strong)
             .stroke(Stroke::new(1.0, p.glass_border))
-            .corner_radius(CornerRadius::same(10))
-            .inner_margin(Margin::symmetric(8, 5))
+            .corner_radius(CornerRadius::same(14))
+            .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
@@ -290,6 +328,12 @@ pub fn show(
                             apply_autocomplete = Some(item.clone());
                         }
                     }
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Tab accept · Arrows navigate · Esc close")
+                            .size(10.0)
+                            .color(p.text_muted),
+                    );
                     if icons
                         .button(ui, Icon::X, 11.0, p.text_muted, "Hide suggestions")
                         .clicked()
@@ -298,20 +342,29 @@ pub fn show(
                     }
                 });
             });
-        // Subtle top specular hairline on frosted autocomplete strip
-        let r = ac_frame.response.rect;
-        if r.width() > 24.0 {
-            ui.painter().line_segment(
-                [pos2(r.left() + 10.0, r.top() + 0.7), pos2(r.right() - 10.0, r.top() + 0.7)],
-                Stroke::new(0.8, p.glass_rim_top),
-            );
-        }
     }
 
     if let Some(chosen) = apply_autocomplete {
-        replace_prefix(&mut editor.sql, editor.cursor_byte, &editor.autocomplete_prefix, &chosen);
+        let new_byte = replace_prefix(
+            &mut editor.sql,
+            editor.cursor_byte,
+            &editor.autocomplete_prefix,
+            &chosen,
+        );
+        editor.cursor_byte = new_byte;
+        editor.selected_range = None;
         editor.show_autocomplete = false;
         action.changed = true;
+        let new_char = byte_to_char(&editor.sql, new_byte);
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), te_id) {
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(new_char),
+                )));
+            egui::TextEdit::store_state(ui.ctx(), te_id, state);
+        }
+        ui.ctx().memory_mut(|m| m.request_focus(te_id));
     }
 
     ui.add_space(8.0);
@@ -356,71 +409,133 @@ fn render_result_table(ui: &mut egui::Ui, tab_id: Uuid, res: &QueryResult, p: &P
         return;
     }
 
+    // Virtualized result table: only renders visible rows so huge query outputs stay silky fast.
+    let col_count = res.columns.len();
+    let col_w = compute_col_widths(&res.columns, &res.rows, 96.0, 260.0);
+    let total_w: f32 = col_w.iter().sum();
+    let row_h = 24.0;
+    let hdr_h = 28.0;
+    let total_rows = res.rows.len();
+
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
-            ui.set_min_size(vec2(ui.available_width(), ui.available_height().max(80.0)));
-            ScrollArea::both()
-                .id_salt(("sql_res_scroll", tab_id))
+            let avail_h = ui.available_height().max(80.0);
+            ui.set_min_size(vec2(ui.available_width(), avail_h));
+            ui.set_max_height(avail_h);
+            ScrollArea::horizontal()
+                .id_salt(("sql_res_hscroll", tab_id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::Grid::new(("sql_res_grid", tab_id))
-                        .striped(false)
-                        .min_col_width(84.0)
-                        .spacing([0.0, 0.0])
-                        .show(ui, |ui| {
-                            // Header cells with subtle bottom hairline
-                            for col in &res.columns {
-                                egui::Frame::NONE
-                                    .inner_margin(Margin::symmetric(8, 5))
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            RichText::new(col)
-                                                .strong()
-                                                .size(11.6)
-                                                .color(p.text_primary),
-                                        );
-                                    });
-                            }
-                            ui.end_row();
+                    ui.set_min_width(total_w);
+                    // Header row
+                    let (hdr_rect, _) =
+                        ui.allocate_exact_size(vec2(total_w, hdr_h), Sense::hover());
+                    ui.painter().rect_filled(
+                        hdr_rect,
+                        CornerRadius {
+                            nw: 8,
+                            ne: 8,
+                            sw: 0,
+                            se: 0,
+                        },
+                        with_alpha(p.text_primary, if p.is_light { 8 } else { 10 }),
+                    );
+                    let mut x = hdr_rect.left();
+                    for cidx in 0..col_count {
+                        let cw = col_w[cidx];
+                        let cell_r = Rect::from_min_size(pos2(x, hdr_rect.top()), vec2(cw, hdr_h));
+                        ui.painter()
+                            .with_clip_rect(cell_r.shrink2(vec2(6.0, 0.0)))
+                            .text(
+                                pos2(cell_r.left() + 8.0, cell_r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                &res.columns[cidx],
+                                egui::FontId::proportional(11.6),
+                                p.text_primary,
+                            );
+                        x += cw;
+                    }
 
-                            for (ridx, row) in res.rows.iter().take(1000).enumerate() {
-                                let row_bg = if ridx % 2 == 1 {
-                                    p.row_odd
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-                                for cell in row {
-                                    egui::Frame::NONE
-                                        .fill(row_bg)
-                                        .inner_margin(Margin::symmetric(8, 3))
-                                        .show(ui, |ui| {
-                                            if cell.is_null() {
-                                                ui.label(
-                                                    RichText::new("NULL")
-                                                        .monospace()
-                                                        .italics()
-                                                        .size(11.3)
-                                                        .color(p.text_muted),
-                                                );
-                                            } else {
-                                                ui.label(
-                                                    RichText::new(cell.to_owned_string())
-                                                        .monospace()
-                                                        .size(11.3)
-                                                        .color(p.text_secondary),
-                                                );
-                                            }
-                                        });
+                    // Virtualized vertical body
+                    ScrollArea::vertical()
+                        .id_salt(("sql_res_vscroll", tab_id))
+                        .max_height((avail_h - hdr_h - 14.0).max(40.0))
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, total_rows, |ui, row_range| {
+                            for ridx in row_range {
+                                let row = &res.rows[ridx];
+                                let (rr, _) =
+                                    ui.allocate_exact_size(vec2(total_w, row_h), Sense::hover());
+                                if ridx % 2 == 1 {
+                                    ui.painter().rect_filled(rr, 0.0, p.row_odd);
                                 }
-                                ui.end_row();
+                                let mut cx = rr.left();
+                                for cidx in 0..col_count {
+                                    let cw = col_w[cidx];
+                                    let cell_r =
+                                        Rect::from_min_size(pos2(cx, rr.top()), vec2(cw, row_h));
+                                    if let Some(cell) = row.get(cidx) {
+                                        let clipped = ui
+                                            .painter()
+                                            .with_clip_rect(cell_r.shrink2(vec2(6.0, 0.0)));
+                                        if cell.is_null() {
+                                            clipped.text(
+                                                pos2(cell_r.left() + 8.0, cell_r.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                "NULL",
+                                                egui::FontId::monospace(11.2),
+                                                p.text_muted,
+                                            );
+                                        } else {
+                                            let raw = cell.to_owned_string();
+                                            let disp = crate::sql_utils::truncate_cell_display(&raw, 180);
+                                            clipped.text(
+                                                pos2(cell_r.left() + 8.0, cell_r.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                disp.as_ref(),
+                                                egui::FontId::monospace(11.2),
+                                                p.text_secondary,
+                                            );
+                                        }
+                                    }
+                                    cx += cw;
+                                }
                             }
                         });
                 });
         });
+}
+
+fn compute_col_widths(
+    columns: &[String],
+    rows: &[Vec<crate::model::CellValue>],
+    min_w: f32,
+    max_w: f32,
+) -> Vec<f32> {
+    columns
+        .iter()
+        .enumerate()
+        .map(|(cidx, name)| {
+            let mut max_len = name.chars().count();
+            for row in rows.iter().take(60) {
+                if let Some(cell) = row.get(cidx) {
+                    let l = if cell.is_null() {
+                        4
+                    } else {
+                        cell.to_owned_string().chars().count().min(36)
+                    };
+                    if l > max_len {
+                        max_len = l;
+                    }
+                }
+            }
+            (max_len as f32 * 7.6 + 24.0).clamp(min_w, max_w)
+        })
+        .collect()
 }
 
 fn vertical_hairline(ui: &mut egui::Ui, color: Color32) {
@@ -434,27 +549,84 @@ fn vertical_hairline(ui: &mut egui::Ui, color: Color32) {
     );
 }
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Color32::from_rgba_unmultiplied(
+        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
+        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
+        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
+        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
+    )
+}
+
+fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
+    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
+        return;
+    }
+    let inner = rect.shrink(1.0);
+    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
+    let cr = CornerRadius {
+        nw: r.saturating_sub(1),
+        ne: r.saturating_sub(1),
+        sw: 3,
+        se: 3,
+    };
+    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+}
+
 fn glass_pill_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.8);
-    let galley = ui
+    let pad = vec2(11.0, 5.5);
+    let text_size = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font, p.text_primary);
-    let pad = vec2(10.0, 5.0);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(8);
-    let fill = if resp.is_pointer_button_down_on() {
-        p.accent_soft
-    } else if resp.hovered() {
-        p.glass_fill_hover
+        .layout_no_wrap(text.to_owned(), font.clone(), p.text_primary)
+        .size();
+    let (base_rect, resp) = ui.allocate_exact_size(text_size + pad * 2.0, Sense::click());
+    let enabled = ui.is_enabled();
+    let resp = if enabled {
+        resp.on_hover_cursor(CursorIcon::PointingHand)
     } else {
-        p.glass_fill
+        resp
     };
-    let border = if resp.hovered() { p.glass_rim_top } else { p.glass_border };
+    let t_hover = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.13);
+    let t_press = ui
+        .ctx()
+        .animate_bool_with_time(
+            resp.id.with("prs"),
+            enabled && resp.is_pointer_button_down_on(),
+            0.08,
+        );
+    let rect = base_rect.translate(vec2(0.0, t_press * 1.0));
+    let cr = CornerRadius::same(12);
+    if t_hover > 0.02 {
+        ui.painter().rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(13),
+            Stroke::new(2.0, with_alpha(p.accent, (26.0 * t_hover) as u8)),
+            StrokeKind::Outside,
+        );
+    }
+    let fill = lerp_color(
+        lerp_color(p.glass_fill, p.glass_fill_hover, t_hover),
+        p.accent_soft,
+        t_press,
+    );
+    let border = lerp_color(p.glass_border, p.glass_rim_top, t_hover);
     ui.painter().rect_filled(rect, cr, fill);
+    let gloss_a = if p.is_light { 72.0 } else { 26.0 } + t_hover * 20.0 - t_press * 14.0;
+    paint_gloss_top(ui.painter(), rect, 12, gloss_a.clamp(0.0, 255.0) as u8);
     ui.painter()
         .rect_stroke(rect, cr, Stroke::new(1.0, border), StrokeKind::Inside);
-    ui.painter().galley(rect.min + pad, galley, p.text_primary);
+    let fg = if enabled {
+        lerp_color(p.text_primary, p.accent, t_hover * 0.25)
+    } else {
+        p.text_muted
+    };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
+    ui.painter().galley(rect.min + pad, galley, fg);
     resp
 }
 
@@ -465,25 +637,52 @@ fn autocomplete_pill(
     p: &Palette,
 ) -> egui::Response {
     let font = egui::FontId::monospace(11.0);
-    let fg = if selected { p.accent } else { p.text_primary };
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
-    let pad = vec2(7.0, 2.5);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
+    let pad = vec2(9.0, 3.2);
+    let (rect, resp) = ui.allocate_exact_size(
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font.clone(), p.text_primary)
+            .size()
+            + pad * 2.0,
+        Sense::click(),
+    );
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(6);
-    let fill = if selected || resp.hovered() {
-        p.accent_soft
-    } else {
-        Color32::TRANSPARENT
-    };
-    let border = if selected || resp.hovered() {
-        with_alpha(p.accent, 110)
-    } else {
-        p.divider
-    };
+    let t_sel = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("sel"), selected, 0.12);
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.11);
+    let cr = CornerRadius::same(12);
+    if t_sel > 0.02 {
+        ui.painter().rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(13),
+            Stroke::new(2.0, with_alpha(p.accent, (48.0 * t_sel) as u8)),
+            StrokeKind::Outside,
+        );
+    }
+    let fill = lerp_color(
+        lerp_color(Color32::TRANSPARENT, p.accent_soft, t_hov),
+        p.accent,
+        t_sel,
+    );
+    let border = lerp_color(
+        lerp_color(p.divider, with_alpha(p.accent, 115), t_hov),
+        with_alpha(p.accent, 220),
+        t_sel,
+    );
     ui.painter().rect_filled(rect, cr, fill);
+    if t_sel > 0.02 || t_hov > 0.02 {
+        let gloss_a = (if p.is_light { 62.0 } else { 36.0 } * t_sel.max(t_hov * 0.7))
+            .clamp(0.0, 255.0) as u8;
+        paint_gloss_top(ui.painter(), rect, 12, gloss_a);
+    }
     ui.painter()
-        .rect_stroke(rect, cr, Stroke::new(0.85, border), StrokeKind::Inside);
+        .rect_stroke(rect, cr, Stroke::new(0.9, border), StrokeKind::Inside);
+    let sel_fg = crate::theme::contrast_text(p.accent);
+    let base_fg = lerp_color(p.text_primary, p.accent, t_hov * 0.85);
+    let fg = lerp_color(base_fg, sel_fg, t_sel);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
     ui.painter().galley(rect.min + pad, galley, fg);
     resp
 }
@@ -513,6 +712,15 @@ fn char_to_byte(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
+fn byte_to_char(s: &str, byte_idx: usize) -> usize {
+    let clamped = byte_idx.min(s.len());
+    let mut i = clamped;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    s[..i].chars().count()
+}
+
 fn selected_slice(s: &str, range: Option<(usize, usize)>) -> Option<String> {
     let (a, b) = range?;
     if b <= s.len() && a < b {
@@ -524,12 +732,15 @@ fn selected_slice(s: &str, range: Option<(usize, usize)>) -> Option<String> {
     None
 }
 
-fn replace_prefix(sql: &mut String, cursor_byte: usize, prefix: &str, chosen: &str) {
+fn replace_prefix(sql: &mut String, cursor_byte: usize, prefix: &str, chosen: &str) -> usize {
     let needle = prefix.rsplit('.').next().unwrap_or(prefix);
     let end = cursor_byte.min(sql.len());
     let start = end.saturating_sub(needle.len());
     if start <= end && sql.is_char_boundary(start) && sql.is_char_boundary(end) {
         sql.replace_range(start..end, chosen);
+        start + chosen.len()
+    } else {
+        end
     }
 }
 

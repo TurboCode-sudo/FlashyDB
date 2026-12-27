@@ -7,7 +7,9 @@ use uuid::Uuid;
 use crate::glass::{accent_button, glass_chip};
 use crate::icons::{Icon, IconCache};
 use crate::model::{CellValue, GridState, GridSubTab, SortDir};
-use crate::sql_utils::format_bytes;
+use crate::sql_utils::{
+    format_bytes, looks_like_sql_where, row_matches_smart_filter, truncate_cell_display,
+};
 use crate::theme::{Palette, with_alpha};
 
 pub struct GridAction {
@@ -46,7 +48,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(p.input_bg)
             .stroke(Stroke::new(1.0, p.glass_border))
-            .corner_radius(CornerRadius::same(10))
+            .corner_radius(CornerRadius::same(14))
             .inner_margin(Margin::same(3))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -116,11 +118,31 @@ pub fn show(
     // Filter + Refresh + Export bar
     ui.horizontal(|ui| {
         icons.show(ui, Icon::Filter, 13.5, p.text_secondary);
+        let where_id = egui::Id::unique(("grid_where_filter", tab_id));
         let resp = ui.add(
             TextEdit::singleline(&mut grid.where_filter)
-                .hint_text("WHERE condition (e.g. id > 10 AND active = true)")
-                .desired_width(290.0),
+                .id(where_id)
+                .hint_text("Search all columns (Antos, >10) or SQL WHERE...")
+                .desired_width(300.0),
         );
+        if resp.clicked() {
+            // Clear any active cell edit so the filter bar keeps focus immediately.
+            grid.editing_cell = None;
+            ui.ctx().memory_mut(|m| m.request_focus(where_id));
+        }
+        let is_sql_filter = looks_like_sql_where(&grid.where_filter);
+        if !grid.where_filter.trim().is_empty() && !is_sql_filter {
+            glass_chip(ui, "Smart", p.accent, p);
+        }
+        if !grid.where_filter.is_empty()
+            && icons
+                .button(ui, Icon::X, 12.0, p.text_muted, "Clear filter")
+                .clicked()
+        {
+            grid.where_filter.clear();
+            grid.page_index = 0;
+            action.reload = true;
+        }
         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             grid.page_index = 0;
             action.reload = true;
@@ -226,174 +248,268 @@ pub fn show(
         return action;
     };
 
+    // Apply instant client-side smart filter (plain text across all columns or >10/<10 shorthand)
+    let smart_filter = if !grid.where_filter.trim().is_empty() && !looks_like_sql_where(&grid.where_filter) {
+        Some(grid.where_filter.clone())
+    } else {
+        None
+    };
+    let visible_indices: Vec<usize> = match &smart_filter {
+        Some(f) => res
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row_matches_smart_filter(row, f).then_some(i))
+            .collect(),
+        None => (0..res.rows.len()).collect(),
+    };
+    let vis_total = visible_indices.len();
+    let ins_total = grid.inserted_rows.len();
+    let combined_total = vis_total + ins_total;
+
     // Reserve height for sleek pagination footer
     let footer_h = 34.0;
     let table_h = (ui.available_height() - footer_h - 6.0).max(110.0);
+    let row_h = 25.0;
+    let hdr_h = 28.0;
+    let idx_w = 54.0;
+    let col_w: Vec<f32> = res
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(cidx, name)| {
+            let mut max_len = name.chars().count();
+            for row in res.rows.iter().take(60) {
+                if let Some(cell) = row.get(cidx) {
+                    let l = if cell.is_null() {
+                        4
+                    } else {
+                        cell.to_owned_string().chars().count().min(34)
+                    };
+                    if l > max_len {
+                        max_len = l;
+                    }
+                }
+            }
+            (max_len as f32 * 7.6 + 26.0).clamp(96.0, 260.0)
+        })
+        .collect();
+    let total_w: f32 = idx_w + col_w.iter().sum::<f32>();
 
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(4))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), table_h));
             ui.set_max_height(table_h);
-            ScrollArea::both()
-                .id_salt(("grid_scroll", tab_id))
+            ScrollArea::horizontal()
+                .id_salt(("grid_hscroll", tab_id))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    egui::Grid::new(("data_grid_tbl", tab_id))
-                        .striped(false)
-                        .min_col_width(92.0)
-                        .spacing([0.0, 0.0])
-                        .show(ui, |ui| {
-                            // Header row with clickable sort & painted geometric sort triangles
-                            egui::Frame::NONE
-                                .fill(with_alpha(p.text_primary, if p.is_light { 8 } else { 10 }))
-                                .inner_margin(Margin::symmetric(8, 5))
-                                .show(ui, |ui| {
-                                    ui.label(RichText::new("#").size(10.5).color(p.text_muted));
-                                });
-                            for col in &res.columns {
-                                let is_sorted = grid.sort_col.as_deref() == Some(col.as_str());
-                                let hdr_resp = egui::Frame::NONE
-                                    .fill(with_alpha(
-                                        if is_sorted { p.accent } else { p.text_primary },
-                                        if is_sorted {
-                                            if p.is_light { 18 } else { 24 }
-                                        } else if p.is_light {
-                                            8
-                                        } else {
-                                            10
-                                        },
-                                    ))
-                                    .inner_margin(Margin::symmetric(8, 5))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            let label = RichText::new(col)
-                                                .strong()
-                                                .size(11.6)
-                                                .color(if is_sorted { p.accent } else { p.text_primary });
-                                            let resp = ui.add(egui::Label::new(label).sense(Sense::click()));
-                                            if is_sorted {
-                                                paint_sort_arrow(ui, grid.sort_dir, p.accent);
-                                            }
-                                            resp
-                                        })
-                                        .inner
-                                    })
-                                    .inner;
-                                if hdr_resp.clicked() {
-                                    if is_sorted {
-                                        grid.sort_dir = match grid.sort_dir {
-                                            SortDir::Asc => SortDir::Desc,
-                                            SortDir::Desc => SortDir::Asc,
-                                        };
+                    ui.set_min_width(total_w);
+                    // Header row
+                    let (hdr_rect, _) =
+                        ui.allocate_exact_size(vec2(total_w, hdr_h), Sense::hover());
+                    ui.painter().rect_filled(
+                        hdr_rect,
+                        CornerRadius {
+                            nw: 10,
+                            ne: 10,
+                            sw: 0,
+                            se: 0,
+                        },
+                        with_alpha(p.text_primary, if p.is_light { 8 } else { 10 }),
+                    );
+                    ui.painter().text(
+                        pos2(hdr_rect.left() + 10.0, hdr_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "#",
+                        egui::FontId::proportional(10.5),
+                        p.text_muted,
+                    );
+                    let mut hx = hdr_rect.left() + idx_w;
+                    for (cidx, col) in res.columns.iter().enumerate() {
+                        let cw = col_w[cidx];
+                        let cell_r = egui::Rect::from_min_size(pos2(hx, hdr_rect.top()), vec2(cw, hdr_h));
+                        let is_sorted = grid.sort_col.as_deref() == Some(col.as_str());
+                        if is_sorted {
+                            ui.painter().rect_filled(
+                                cell_r,
+                                0.0,
+                                with_alpha(p.accent, if p.is_light { 18 } else { 24 }),
+                            );
+                        }
+                        let mut cell_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(cell_r)
+                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        );
+                        cell_ui.add_space(8.0);
+                        let label = RichText::new(col)
+                            .strong()
+                            .size(11.6)
+                            .color(if is_sorted { p.accent } else { p.text_primary });
+                        let resp = cell_ui
+                            .add(egui::Label::new(label).truncate().sense(Sense::click()))
+                            .on_hover_cursor(CursorIcon::PointingHand);
+                        if is_sorted {
+                            paint_sort_arrow(&mut cell_ui, grid.sort_dir, p.accent);
+                        }
+                        if resp.clicked() {
+                            if is_sorted {
+                                grid.sort_dir = match grid.sort_dir {
+                                    SortDir::Asc => SortDir::Desc,
+                                    SortDir::Desc => SortDir::Asc,
+                                };
+                            } else {
+                                grid.sort_col = Some(col.clone());
+                                grid.sort_dir = SortDir::Asc;
+                            }
+                            grid.page_index = 0;
+                            action.reload = true;
+                        }
+                        hx += cw;
+                    }
+
+                    // Virtualized rows — only paints visible rows so huge tables stay blazingly fast!
+                    ScrollArea::vertical()
+                        .id_salt(("grid_vscroll", tab_id))
+                        .max_height((table_h - hdr_h - 10.0).max(50.0))
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, combined_total, |ui, row_range| {
+                            for v_idx in row_range {
+                                let (rr, _) =
+                                    ui.allocate_exact_size(vec2(total_w, row_h), Sense::hover());
+                                if v_idx < vis_total {
+                                    let ridx = visible_indices[v_idx];
+                                    let row = &res.rows[ridx];
+                                    let is_deleted = grid.deleted_rows.contains(&ridx);
+                                    let is_dirty = grid.edits.contains_key(&ridx);
+                                    let is_selected = grid.selected_row == Some((false, ridx));
+                                    let base_bg = if is_deleted {
+                                        with_alpha(p.danger, if p.is_light { 22 } else { 26 })
+                                    } else if is_dirty {
+                                        with_alpha(p.warning, if p.is_light { 20 } else { 24 })
+                                    } else if is_selected {
+                                        p.accent_soft
+                                    } else if v_idx % 2 == 1 {
+                                        p.row_odd
                                     } else {
-                                        grid.sort_col = Some(col.clone());
-                                        grid.sort_dir = SortDir::Asc;
+                                        Color32::TRANSPARENT
+                                    };
+                                    let hover_id =
+                                        ui.make_persistent_id(("grid_row_hov", tab_id, ridx));
+                                    let hovered = ui.rect_contains_pointer(rr);
+                                    let t_row_hov =
+                                        ui.ctx().animate_bool_with_time(hover_id, hovered, 0.10);
+                                    let row_bg = if is_selected || is_deleted || is_dirty {
+                                        base_bg
+                                    } else {
+                                        lerp_color(
+                                            base_bg,
+                                            with_alpha(p.accent, if p.is_light { 14 } else { 18 }),
+                                            t_row_hov,
+                                        )
+                                    };
+                                    if row_bg != Color32::TRANSPARENT {
+                                        ui.painter().rect_filled(rr, 0.0, row_bg);
                                     }
-                                    grid.page_index = 0;
-                                    action.reload = true;
-                                }
-                            }
-                            ui.end_row();
 
-                            // Existing rows
-                            for (ridx, row) in res.rows.iter().enumerate() {
-                                let is_deleted = grid.deleted_rows.contains(&ridx);
-                                let is_dirty = grid.edits.contains_key(&ridx);
-                                let is_selected = grid.selected_row == Some((false, ridx));
-                                let row_bg = if is_deleted {
-                                    with_alpha(p.danger, if p.is_light { 22 } else { 26 })
-                                } else if is_dirty {
-                                    with_alpha(p.warning, if p.is_light { 20 } else { 24 })
-                                } else if is_selected {
-                                    p.accent_soft
-                                } else if ridx % 2 == 1 {
-                                    p.row_odd
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-
-                                egui::Frame::NONE
-                                    .fill(row_bg)
-                                    .inner_margin(Margin::symmetric(8, 3))
-                                    .show(ui, |ui| {
-                                        let clicked = if is_deleted {
-                                            row_marker_badge(ui, "DEL", p.danger, p).clicked()
-                                        } else if is_dirty {
-                                            row_marker_badge(ui, "MOD", p.warning, p).clicked()
-                                        } else {
-                                            let num = format!(
-                                                "{}",
-                                                grid.page_index * grid.page_size + ridx as u32 + 1
-                                            );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(num)
-                                                        .monospace()
-                                                        .size(10.5)
-                                                        .color(if is_selected { p.accent } else { p.text_muted }),
-                                                )
-                                                .sense(Sense::click()),
+                                    let marker_r = egui::Rect::from_min_size(rr.min, vec2(idx_w, row_h));
+                                    let mut mui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(marker_r)
+                                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                    );
+                                    mui.add_space(8.0);
+                                    let clicked = if is_deleted {
+                                        row_marker_badge(&mut mui, "DEL", p.danger, p).clicked()
+                                    } else if is_dirty {
+                                        row_marker_badge(&mut mui, "MOD", p.warning, p).clicked()
+                                    } else {
+                                        let num = format!(
+                                            "{}",
+                                            grid.page_index * grid.page_size + ridx as u32 + 1
+                                        );
+                                        mui.add(
+                                            egui::Label::new(
+                                                RichText::new(num)
+                                                    .monospace()
+                                                    .size(10.5)
+                                                    .color(if is_selected { p.accent } else { p.text_muted }),
                                             )
-                                            .clicked()
-                                        };
-                                        if clicked {
-                                            grid.selected_row = Some((false, ridx));
-                                        }
-                                    });
+                                            .sense(Sense::click()),
+                                        )
+                                        .clicked()
+                                    };
+                                    if clicked {
+                                        grid.selected_row = Some((false, ridx));
+                                    }
 
-                                for (cidx, orig_cell) in row.iter().enumerate() {
-                                    let cell = grid
-                                        .edits
-                                        .get(&ridx)
-                                        .and_then(|m| m.get(&cidx))
-                                        .unwrap_or(orig_cell)
-                                        .clone();
-                                    egui::Frame::NONE
-                                        .fill(row_bg)
-                                        .inner_margin(Margin::symmetric(8, 3))
-                                        .show(ui, |ui| {
-                                            render_editable_cell(
-                                                ui, grid, false, ridx, cidx, &cell, is_deleted, is_dirty, p,
-                                            );
-                                        });
-                                }
-                                ui.end_row();
-                            }
-
-                            // Locally inserted rows
-                            for ridx in 0..grid.inserted_rows.len() {
-                                let is_selected = grid.selected_row == Some((true, ridx));
-                                let row_bg = if is_selected {
-                                    p.accent_soft
+                                    let mut cx = rr.left() + idx_w;
+                                    for (cidx, orig_cell) in row.iter().enumerate() {
+                                        let cw = col_w[cidx];
+                                        let cell = grid
+                                            .edits
+                                            .get(&ridx)
+                                            .and_then(|m| m.get(&cidx))
+                                            .unwrap_or(orig_cell)
+                                            .clone();
+                                        let cr = egui::Rect::from_min_size(
+                                            pos2(cx, rr.top()),
+                                            vec2(cw, row_h),
+                                        );
+                                        let mut cui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .max_rect(cr.shrink2(vec2(6.0, 0.0)))
+                                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                        );
+                                        render_editable_cell(
+                                            &mut cui, tab_id, grid, false, ridx, cidx, &cell, is_deleted, is_dirty, p,
+                                        );
+                                        cx += cw;
+                                    }
                                 } else {
-                                    with_alpha(p.success, if p.is_light { 18 } else { 22 })
-                                };
-                                egui::Frame::NONE
-                                    .fill(row_bg)
-                                    .inner_margin(Margin::symmetric(8, 3))
-                                    .show(ui, |ui| {
-                                        if row_marker_badge(ui, "NEW", p.success, p).clicked() {
-                                            grid.selected_row = Some((true, ridx));
-                                        }
-                                    });
-                                let cols = grid.inserted_rows[ridx].len();
-                                for cidx in 0..cols {
-                                    let cell = grid.inserted_rows[ridx][cidx].clone();
-                                    egui::Frame::NONE
-                                        .fill(row_bg)
-                                        .inner_margin(Margin::symmetric(8, 3))
-                                        .show(ui, |ui| {
-                                            render_editable_cell(
-                                                ui, grid, true, ridx, cidx, &cell, false, false, p,
-                                            );
-                                        });
+                                    let ridx = v_idx - vis_total;
+                                    let is_selected = grid.selected_row == Some((true, ridx));
+                                    let row_bg = if is_selected {
+                                        p.accent_soft
+                                    } else {
+                                        with_alpha(p.success, if p.is_light { 18 } else { 22 })
+                                    };
+                                    ui.painter().rect_filled(rr, 0.0, row_bg);
+                                    let marker_r = egui::Rect::from_min_size(rr.min, vec2(idx_w, row_h));
+                                    let mut mui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(marker_r)
+                                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                    );
+                                    mui.add_space(6.0);
+                                    if row_marker_badge(&mut mui, "NEW", p.success, p).clicked() {
+                                        grid.selected_row = Some((true, ridx));
+                                    }
+                                    let mut cx = rr.left() + idx_w;
+                                    let cols = grid.inserted_rows[ridx].len();
+                                    for cidx in 0..cols {
+                                        let cw = col_w.get(cidx).copied().unwrap_or(110.0);
+                                        let cell = grid.inserted_rows[ridx][cidx].clone();
+                                        let cr = egui::Rect::from_min_size(
+                                            pos2(cx, rr.top()),
+                                            vec2(cw, row_h),
+                                        );
+                                        let mut cui = ui.new_child(
+                                            egui::UiBuilder::new()
+                                                .max_rect(cr.shrink2(vec2(6.0, 0.0)))
+                                                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                                        );
+                                        render_editable_cell(
+                                            &mut cui, tab_id, grid, true, ridx, cidx, &cell, false, false, p,
+                                        );
+                                        cx += cw;
+                                    }
                                 }
-                                ui.end_row();
                             }
                         });
                 });
@@ -402,8 +518,13 @@ pub fn show(
     // Sleek pagination footer
     ui.add_space(5.0);
     ui.horizontal(|ui| {
+        let count_msg = if smart_filter.is_some() {
+            format!("{} / {} rows match", vis_total, res.rows.len())
+        } else {
+            format!("{} rows on page", res.rows.len())
+        };
         ui.label(
-            RichText::new(format!("{} rows on page", res.rows.len()))
+            RichText::new(count_msg)
                 .monospace()
                 .size(10.8)
                 .color(p.text_muted),
@@ -463,6 +584,7 @@ pub fn show(
 #[allow(clippy::too_many_arguments)]
 fn render_editable_cell(
     ui: &mut egui::Ui,
+    tab_id: Uuid,
     grid: &mut GridState,
     is_inserted: bool,
     ridx: usize,
@@ -473,18 +595,32 @@ fn render_editable_cell(
     p: &Palette,
 ) {
     let is_editing = grid.editing_cell == Some((is_inserted, ridx, cidx));
+    let focus_track_id = egui::Id::unique(("grid_last_focused_edit", tab_id));
     if is_editing {
+        let cell_id = egui::Id::unique(("grid_cell_edit", tab_id, is_inserted, ridx, cidx));
         let te = ui.add(
             TextEdit::singleline(&mut grid.edit_buffer)
+                .id(cell_id)
                 .desired_width(140.0)
                 .font(egui::FontId::monospace(11.3)),
         );
-        te.request_focus();
+        let already_focused = ui
+            .ctx()
+            .data(|d| d.get_temp::<Option<(bool, usize, usize)>>(focus_track_id).flatten())
+            == Some((is_inserted, ridx, cidx));
+        if !already_focused {
+            te.request_focus();
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(focus_track_id, Some((is_inserted, ridx, cidx)));
+            });
+        }
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
         if esc {
             grid.editing_cell = None;
-        } else if enter || te.lost_focus() {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp::<Option<(bool, usize, usize)>>(focus_track_id, None));
+        } else if enter || (already_focused && te.lost_focus()) {
             let new_val = CellValue::from_user_input(&grid.edit_buffer);
             if is_inserted {
                 if let Some(row) = grid.inserted_rows.get_mut(ridx)
@@ -496,15 +632,18 @@ fn render_editable_cell(
                 grid.edits.entry(ridx).or_default().insert(cidx, new_val);
             }
             grid.editing_cell = None;
+            ui.ctx()
+                .data_mut(|d| d.insert_temp::<Option<(bool, usize, usize)>>(focus_track_id, None));
         }
         return;
     }
 
-    let text = if cell.is_null() {
+    let raw_text = if cell.is_null() {
         "NULL".to_owned()
     } else {
         cell.to_owned_string()
     };
+    let text = truncate_cell_display(&raw_text, 180).into_owned();
     let color = if is_deleted {
         p.danger
     } else if is_inserted {
@@ -524,11 +663,15 @@ fn render_editable_cell(
         rt = rt.strikethrough();
     }
     let resp = ui.add(egui::Label::new(rt).sense(Sense::click()));
-    if resp.hovered() {
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("cell_hov"), resp.hovered(), 0.11);
+    if t_hov > 0.01 {
+        let base_a = if p.is_light { 16.0 } else { 20.0 };
         ui.painter().rect_filled(
             resp.rect.expand2(vec2(3.0, 1.5)),
             CornerRadius::same(4),
-            with_alpha(p.accent, if p.is_light { 16 } else { 20 }),
+            with_alpha(p.accent, (base_a * t_hov) as u8),
         );
     }
     if resp.clicked() {
@@ -569,7 +712,7 @@ fn show_ddl_view(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), ui.available_height().max(120.0)));
@@ -597,7 +740,7 @@ fn show_properties_view(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), 120.0));
@@ -656,50 +799,123 @@ fn show_properties_view(
         });
 }
 
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Color32::from_rgba_unmultiplied(
+        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
+        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
+        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
+        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
+    )
+}
+
+fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
+    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
+        return;
+    }
+    let inner = rect.shrink(1.0);
+    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
+    let cr = CornerRadius {
+        nw: r.saturating_sub(1),
+        ne: r.saturating_sub(1),
+        sw: 3,
+        se: 3,
+    };
+    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
+}
+
 fn segment_pill(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.8);
-    let fg = if active { p.text_primary } else { p.text_secondary };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
-    let pad = vec2(12.0, 4.5);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
+    let pad = vec2(12.5, 4.8);
+    let size = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary)
+        .size()
+        + pad * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(7);
-    if active {
-        ui.painter().rect_filled(rect, cr, p.accent_soft);
+    let t_act = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("act"), active, 0.16);
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.12);
+    let cr = CornerRadius::same(12);
+    let fill = lerp_color(
+        lerp_color(Color32::TRANSPARENT, p.glass_fill_hover, t_hov),
+        p.accent_soft,
+        t_act,
+    );
+    if fill.a() > 0 {
+        ui.painter().rect_filled(rect, cr, fill);
+    }
+    if t_act > 0.01 {
+        let gloss_a = (if p.is_light { 62.0 } else { 26.0 } * t_act).clamp(0.0, 255.0) as u8;
+        paint_gloss_top(ui.painter(), rect, 12, gloss_a);
         ui.painter().rect_stroke(
             rect,
             cr,
-            Stroke::new(0.9, with_alpha(p.accent, 115)),
+            Stroke::new(0.9, with_alpha(p.accent, (115.0 * t_act) as u8)),
             StrokeKind::Inside,
         );
-    } else if resp.hovered() {
-        ui.painter().rect_filled(rect, cr, p.glass_fill_hover);
     }
+    let fg = lerp_color(p.text_secondary, p.text_primary, t_act.max(t_hov * 0.6));
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
     ui.painter().galley(rect.min + pad, galley, fg);
     resp
 }
 
 fn compact_pill_button(ui: &mut egui::Ui, label: &str, tint: Color32, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.3);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, tint);
-    let pad = vec2(9.0, 3.8);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
-    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(7);
-    let fill = if resp.hovered() {
-        with_alpha(tint, if p.is_light { 34 } else { 42 })
+    let pad = vec2(10.0, 4.2);
+    let text_size = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), tint)
+        .size();
+    let (base_rect, resp) = ui.allocate_exact_size(text_size + pad * 2.0, Sense::click());
+    let enabled = ui.is_enabled();
+    let resp = if enabled {
+        resp.on_hover_cursor(CursorIcon::PointingHand)
     } else {
-        with_alpha(tint, if p.is_light { 16 } else { 22 })
+        resp
     };
-    let border = if resp.hovered() {
-        with_alpha(tint, 110)
-    } else {
-        with_alpha(tint, 56)
-    };
+    let t_hov = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("hov"), enabled && resp.hovered(), 0.13);
+    let t_prs = ui
+        .ctx()
+        .animate_bool_with_time(
+            resp.id.with("prs"),
+            enabled && resp.is_pointer_button_down_on(),
+            0.08,
+        );
+    let rect = base_rect.translate(vec2(0.0, t_prs * 1.0));
+    let cr = CornerRadius::same(12);
+    if t_hov > 0.02 {
+        ui.painter().rect_stroke(
+            rect.expand(1.5),
+            CornerRadius::same(13),
+            Stroke::new(2.0, with_alpha(tint, (32.0 * t_hov) as u8)),
+            StrokeKind::Outside,
+        );
+    }
+    let fill_base = with_alpha(tint, if p.is_light { 16 } else { 22 });
+    let fill_hov = with_alpha(tint, if p.is_light { 36 } else { 44 });
+    let fill = lerp_color(
+        lerp_color(fill_base, fill_hov, t_hov),
+        with_alpha(tint, if p.is_light { 48 } else { 58 }),
+        t_prs,
+    );
+    let border = lerp_color(with_alpha(tint, 56), with_alpha(tint, 128), t_hov);
     ui.painter().rect_filled(rect, cr, fill);
+    let gloss_a = if p.is_light { 58.0 } else { 24.0 } + t_hov * 20.0 - t_prs * 12.0;
+    paint_gloss_top(ui.painter(), rect, 12, gloss_a.clamp(0.0, 255.0) as u8);
     ui.painter()
         .rect_stroke(rect, cr, Stroke::new(0.85, border), StrokeKind::Inside);
-    ui.painter().galley(rect.min + pad, galley, tint);
+    let fg = if enabled { tint } else { with_alpha(tint, 110) };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+    ui.painter().galley(rect.min + pad, galley, fg);
     resp
 }
 

@@ -1,143 +1,246 @@
 use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Mesh, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
-    Vec2, pos2, vec2,
+    self, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2,
+    pos2, vec2,
 };
 
-use crate::theme::{Palette, with_alpha};
+use crate::theme::{Palette, contrast_text, with_alpha};
+use crate::water_shader::{WaterPanelParams, make_paint_callback};
 
-/// Draws the ambient multi-hue liquid glass backdrop mesh behind all panels.
-/// Built 100% with epaint meshes so Windows 10/11 and Fedora Linux render identically.
-pub fn paint_ambient_backdrop(painter: &Painter, rect: Rect, p: &Palette) {
-    painter.rect_filled(rect, 0.0, p.bg_base);
-
-    let w = rect.width().max(1.0);
-    let h = rect.height().max(1.0);
-    let span = w.max(h);
-
-    let alpha_main = if p.is_light { 88 } else { 78 };
-    let alpha_mid = if p.is_light { 66 } else { 56 };
-    let alpha_soft = if p.is_light { 46 } else { 36 };
-    let alpha_counter = if p.is_light { 34 } else { 28 };
-
-    // Layered multi-ring Gaussian radial glows so colorless frosted glass picks up
-    // rich, uneven ambient color in both light and dark themes.
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.10, rect.top() + h * 0.06),
-        span * 0.60,
-        with_alpha(p.mesh_a, alpha_main),
-    );
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.90, rect.top() + h * 0.14),
-        span * 0.54,
-        with_alpha(p.mesh_b, alpha_main),
-    );
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.58, rect.top() + h * 0.95),
-        span * 0.62,
-        with_alpha(p.mesh_c, alpha_mid),
-    );
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.16, rect.top() + h * 0.84),
-        span * 0.46,
-        with_alpha(p.mesh_b, alpha_soft),
-    );
-    // Secondary counter-glow anchors for smooth cross-canvas depth behind side & center panels.
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.46, rect.top() + h * 0.24),
-        span * 0.38,
-        with_alpha(p.mesh_c, alpha_counter),
-    );
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.86, rect.top() + h * 0.72),
-        span * 0.40,
-        with_alpha(p.mesh_a, alpha_counter),
-    );
-
-    // Subtle upper atmospheric catchlight for luminous floating topbar depth.
-    paint_radial_glow(
-        painter,
-        pos2(rect.left() + w * 0.50, rect.top() - h * 0.06),
-        span * 0.48,
-        Color32::from_rgba_unmultiplied(255, 255, 255, if p.is_light { 72 } else { 14 }),
-    );
-
-    // Delicate diagonal satin sheen for depth without washing out contrast.
-    let sheen_hi = if p.is_light {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 56)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 13)
-    };
-    let sheen_lo = if p.is_light {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 16)
-    } else {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 38)
-    };
-    let mut satin = Mesh::default();
-    satin.colored_vertex(rect.left_top(), sheen_hi);
-    satin.colored_vertex(rect.right_top(), Color32::TRANSPARENT);
-    satin.colored_vertex(rect.right_bottom(), sheen_lo);
-    satin.colored_vertex(rect.left_bottom(), Color32::TRANSPARENT);
-    satin.add_triangle(0, 1, 2);
-    satin.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(satin));
+/// Draws the live GPU-rendered liquid silk-wave backdrop across `rect`.
+/// Calls [`paint_ambient_backdrop_rounded`] with `corner_radius = 0`.
+#[allow(dead_code)]
+pub fn paint_ambient_backdrop(painter: &Painter, rect: Rect, p: &Palette, time: f32) {
+    paint_ambient_backdrop_rounded(painter, rect, p, time, 0);
 }
 
-/// Smooth concentric multi-ring radial gradient mesh (zero banding, single draw call).
-fn paint_radial_glow(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
-    const SEGMENTS: usize = 48;
-    const RINGS: &[(f32, f32)] = &[
-        (0.20, 0.80),
-        (0.40, 0.52),
-        (0.62, 0.26),
-        (0.82, 0.08),
-        (1.00, 0.00),
-    ];
+/// Draws the live WGSL GPU liquid silk-wave backdrop inside `rect` (rounded by `corner_radius` px).
+pub fn paint_ambient_backdrop_rounded(
+    painter: &Painter,
+    rect: Rect,
+    p: &Palette,
+    time: f32,
+    corner_radius: u8,
+) {
+    let draw_rect = if corner_radius > 0 {
+        rect.shrink(0.5)
+    } else {
+        rect
+    };
 
-    let mut mesh = Mesh::default();
-    let ring_stride = SEGMENTS + 1;
-    mesh.colored_vertex(center, color);
+    // Stash viewport rect and time so `show_glass_box` aligns refracted waves seamlessly.
+    let (cursor_pos, cursor_speed, cursor_active, _) = painter.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::unique("flashydb_backdrop_state"), (draw_rect, time));
+        d.get_temp::<(Pos2, f32, bool, f32)>(egui::Id::unique("flashydb_cursor_state"))
+            .unwrap_or((draw_rect.center(), 0.0, false, time))
+    });
 
-    let a0 = color.a() as f32;
-    for &(r_fac, a_fac) in RINGS {
-        let r = radius * r_fac;
-        let ring_col = Color32::from_rgba_unmultiplied(
-            color.r(),
-            color.g(),
-            color.b(),
-            (a0 * a_fac).round() as u8,
-        );
-        for i in 0..=SEGMENTS {
-            let angle = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
-            mesh.colored_vertex(center + vec2(angle.cos() * r, angle.sin() * r), ring_col);
+    painter.add(make_paint_callback(WaterPanelParams {
+        vp_rect: draw_rect,
+        panel_rect: draw_rect,
+        draw_rect,
+        corner_radius: corner_radius as f32,
+        time,
+        mode: 0,
+        is_light: p.is_light,
+        bg_base: p.bg_base,
+        mesh_a: p.mesh_a,
+        mesh_b: p.mesh_b,
+        mesh_c: p.mesh_c,
+        accent: p.accent,
+        bulge_pos: draw_rect.center(),
+        bulge_strength: 0.0,
+        ripple_origin: draw_rect.center(),
+        ripple_age: 10.0,
+        cursor_pos,
+        cursor_speed,
+        cursor_active,
+        other_panels: [(Rect::NOTHING, 0.0); 4],
+        other_panel_count: 0,
+    }));
+}
+
+#[derive(Clone, Copy)]
+struct DropletState {
+    was_hovered: bool,
+    last_hover_pos: Pos2,
+    exit_time: f32,
+    exit_pos: Pos2,
+    smooth_bulge_pos: Pos2,
+    smooth_strength: f32,
+}
+
+/// Computes the closest point on a rounded-rect boundary and its outward unit normal.
+fn nearest_edge_point_and_normal(pos: Pos2, rect: Rect, r: f32) -> (Pos2, Vec2) {
+    let r = r.min(rect.width() * 0.5).min(rect.height() * 0.5).max(0.0);
+    let inner = rect.shrink(r);
+    let cx = pos.x.clamp(inner.left(), inner.right());
+    let cy = pos.y.clamp(inner.top(), inner.bottom());
+    let dx = pos.x - cx;
+    let dy = pos.y - cy;
+    let len = (dx * dx + dy * dy).sqrt();
+
+    if len > 0.001 {
+        let n = vec2(dx / len, dy / len);
+        (pos2(cx, cy) + n * r, n)
+    } else {
+        let dl = pos.x - rect.left();
+        let dr = rect.right() - pos.x;
+        let dt = pos.y - rect.top();
+        let db = rect.bottom() - pos.y;
+        let m = dl.min(dr).min(dt).min(db);
+        if (m - dl).abs() < 0.01 {
+            (pos2(rect.left(), pos.y), vec2(-1.0, 0.0))
+        } else if (m - dr).abs() < 0.01 {
+            (pos2(rect.right(), pos.y), vec2(1.0, 0.0))
+        } else if (m - dt).abs() < 0.01 {
+            (pos2(pos.x, rect.top()), vec2(0.0, -1.0))
+        } else {
+            (pos2(pos.x, rect.bottom()), vec2(0.0, 1.0))
+        }
+    }
+}
+
+
+/// Paints a true 3D WGSL GPU water-drop / Apple Liquid Glass panel surface BEFORE drawing children.
+/// - Non-modal panels register their rect/radius into the unified `mode: 3` multi-panel pass
+///   rendered by `app.rs` so adjacent slabs fuse seamlessly with zero double borders or seams.
+/// - Modal panels emit their own elevated `mode: 2` shader callback above everything.
+pub fn show_glass_box<R>(
+    ui: &mut egui::Ui,
+    radius: u8,
+    margin: egui::Margin,
+    p: &Palette,
+    modal: bool,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let bg_idx = if modal {
+        Some(ui.painter().add(egui::Shape::Noop))
+    } else {
+        None
+    };
+    let inner = egui::Frame::NONE
+        .inner_margin(margin)
+        .show(ui, add_contents);
+    let rect = inner.response.rect;
+
+    if rect.width() >= 2.0 && rect.height() >= 2.0 {
+        let ctx = ui.ctx();
+        if !modal {
+            // Register this non-modal glass slab for the unified `mode: 3` shader pass.
+            ctx.data_mut(|d| {
+                let curr_key = egui::Id::unique("flashydb_panel_rects_curr");
+                let mut curr = d
+                    .get_temp::<Vec<(Rect, f32)>>(curr_key)
+                    .unwrap_or_default();
+                curr.push((rect, radius as f32));
+                d.insert_temp(curr_key, curr);
+            });
+            return inner;
+        }
+
+        let (vp_rect, time) = ctx
+            .data(|d| d.get_temp::<(Rect, f32)>(egui::Id::unique("flashydb_backdrop_state")))
+            .unwrap_or_else(|| {
+                let r = ctx.content_rect();
+                let t = ctx.input(|i| i.time) as f32;
+                (r, t)
+            });
+
+        let (cursor_pos, cursor_speed, cursor_active, _) = ctx
+            .data(|d| {
+                d.get_temp::<(Pos2, f32, bool, f32)>(egui::Id::unique("flashydb_cursor_state"))
+            })
+            .unwrap_or((vp_rect.center(), 0.0, false, time));
+
+        // Interactive cursor droplet physics state (modal).
+        let pointer_pos = ctx.input(|i| i.pointer.hover_pos());
+        let is_hovered = pointer_pos.is_some_and(|pos| rect.contains(pos));
+        let drop_id = egui::Id::unique((
+            "flashydb_drop",
+            (rect.left().round() as i32) / 24,
+            (rect.top().round() as i32) / 24,
+            modal,
+        ));
+        let mut dstate = ctx
+            .data(|d| d.get_temp::<DropletState>(drop_id))
+            .unwrap_or(DropletState {
+                was_hovered: is_hovered,
+                last_hover_pos: rect.center(),
+                exit_time: -10.0,
+                exit_pos: rect.center(),
+                smooth_bulge_pos: rect.center(),
+                smooth_strength: 0.0,
+            });
+
+        if dstate.was_hovered && !is_hovered {
+            let (edge_pt, _) =
+                nearest_edge_point_and_normal(dstate.last_hover_pos, rect, radius as f32);
+            dstate.exit_time = time;
+            dstate.exit_pos = edge_pt;
+        }
+        if let Some(pos) = pointer_pos
+            && is_hovered
+        {
+            dstate.last_hover_pos = pos;
+        }
+
+        let dt = time - dstate.exit_time;
+        let (target_pos, target_strength, ripple_age) = if dt >= 0.0 && dt < 1.1 {
+            let spring = (0.72 * (1.0 + (dt * 10.0).sin() * 0.22) * (-dt * 3.8).exp()).max(0.0);
+            (dstate.exit_pos, spring, dt)
+        } else if let Some(cur) = pointer_pos {
+            let (edge_pt, _) = nearest_edge_point_and_normal(cur, rect, radius as f32);
+            let dist = (cur - edge_pt).length();
+            let max_d = if is_hovered { 22.0 } else { 26.0 };
+            if dist < max_d {
+                let s = (1.0 - dist / max_d).powi(2);
+                (edge_pt, 0.18 + s * 0.34, 10.0)
+            } else {
+                (edge_pt, 0.0, 10.0)
+            }
+        } else {
+            (dstate.smooth_bulge_pos, 0.0, 10.0)
+        };
+
+        let lerp_rate = 0.22;
+        dstate.smooth_bulge_pos += (target_pos - dstate.smooth_bulge_pos) * lerp_rate;
+        dstate.smooth_strength += (target_strength - dstate.smooth_strength) * lerp_rate;
+        dstate.was_hovered = is_hovered;
+        ctx.data_mut(|d| d.insert_temp(drop_id, dstate));
+
+        let panel_rect = rect.expand(30.0).intersect(vp_rect);
+        if panel_rect.width() >= 2.0
+            && panel_rect.height() >= 2.0
+            && let Some(idx) = bg_idx
+        {
+            let cb = make_paint_callback(WaterPanelParams {
+                vp_rect,
+                panel_rect,
+                draw_rect: rect,
+                corner_radius: radius as f32,
+                time,
+                mode: 2,
+                is_light: p.is_light,
+                bg_base: p.bg_base,
+                mesh_a: p.mesh_a,
+                mesh_b: p.mesh_b,
+                mesh_c: p.mesh_c,
+                accent: p.accent,
+                bulge_pos: dstate.smooth_bulge_pos,
+                bulge_strength: dstate.smooth_strength.clamp(0.0, 1.0),
+                ripple_origin: dstate.exit_pos,
+                ripple_age,
+                cursor_pos,
+                cursor_speed,
+                cursor_active,
+                other_panels: [(Rect::NOTHING, 0.0); 4],
+                other_panel_count: 0,
+            });
+            ui.painter().set(idx, cb);
         }
     }
 
-    // Center fan to ring 0.
-    for i in 0..SEGMENTS {
-        let v1 = 1 + i as u32;
-        mesh.add_triangle(0, v1, v1 + 1);
-    }
-    // Quads between consecutive rings.
-    for r_idx in 0..(RINGS.len() - 1) {
-        let inner_start = 1 + r_idx * ring_stride;
-        let outer_start = inner_start + ring_stride;
-        for i in 0..SEGMENTS {
-            let i0 = (inner_start + i) as u32;
-            let i1 = i0 + 1;
-            let o0 = (outer_start + i) as u32;
-            let o1 = o0 + 1;
-            mesh.add_triangle(i0, o0, o1);
-            mesh.add_triangle(i0, o1, i1);
-        }
-    }
-
-    painter.add(egui::Shape::mesh(mesh));
+    inner
 }
 
 /// Optional soft outer glow halo for active/accented floating surfaces or controls.
@@ -160,7 +263,7 @@ pub fn paint_accent_glow(painter: &Painter, rect: Rect, radius: u8, color: Color
     }
 }
 
-/// Paints a small liquid glass pill/chip badge with subtle top specular rim.
+/// Paints a small Apple Liquid Glass pill/chip badge.
 pub fn glass_chip(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette) {
     let font = egui::FontId::proportional(11.0);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
@@ -169,20 +272,18 @@ pub fn glass_chip(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let cr = CornerRadius::same(99);
     let fill_alpha = if p.is_light { 30 } else { 38 };
-    let border_alpha = if p.is_light { 88 } else { 96 };
+    let border_alpha = if p.is_light { 86 } else { 92 };
+    let inner_rim_alpha = if p.is_light { 96 } else { 30 };
     ui.painter().rect_filled(rect, cr, with_alpha(color, fill_alpha));
-    if rect.width() > 14.0 {
-        ui.painter().line_segment(
-            [
-                pos2(rect.left() + 7.0, rect.top() + 0.9),
-                pos2(rect.right() - 7.0, rect.top() + 0.9),
-            ],
-            Stroke::new(
-                0.8,
-                Color32::from_rgba_unmultiplied(255, 255, 255, if p.is_light { 120 } else { 42 }),
-            ),
-        );
-    }
+    ui.painter().rect_stroke(
+        rect.shrink(1.0),
+        cr,
+        Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, inner_rim_alpha),
+        ),
+        StrokeKind::Inside,
+    );
     ui.painter().rect_stroke(
         rect,
         cr,
@@ -192,199 +293,150 @@ pub fn glass_chip(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette) {
     ui.painter().galley(rect.min + pad, galley, color);
 }
 
-/// Paints the glass card background BEFORE drawing children so children remain crisp and readable.
-pub fn show_glass_box<R>(
-    ui: &mut egui::Ui,
-    radius: u8,
-    margin: egui::Margin,
-    p: &Palette,
-    modal: bool,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> egui::InnerResponse<R> {
-    let bg_idx = ui.painter().add(egui::Shape::Noop);
-    let inner = egui::Frame::NONE
-        .inner_margin(margin)
-        .show(ui, add_contents);
-    let rect = inner.response.rect;
-
-    let mut shapes = Vec::with_capacity(12);
-    if rect.width() >= 2.0 && rect.height() >= 2.0 {
-        let cr = CornerRadius::same(radius);
-
-        // Multi-layer soft outer drop shadow for natural elevation.
-        let s_alpha = p.glass_shadow.a() as f32;
-        let shadow_layers: &[(f32, f32, f32, f32)] = if modal {
-            &[
-                (8.0, 16.0, 0.22, 7.0),
-                (4.5, 10.0, 0.38, 4.0),
-                (1.5, 4.0, 0.56, 2.0),
-            ]
-        } else {
-            &[
-                (4.5, 8.0, 0.18, 4.0),
-                (2.2, 4.0, 0.32, 2.0),
-                (0.75, 2.0, 0.46, 1.0),
-            ]
-        };
-        for &(exp, dy, a_mul, r_add) in shadow_layers {
-            let sr = rect.expand2(vec2(exp, exp * 0.9)).translate(vec2(0.0, dy));
-            let sc = Color32::from_rgba_unmultiplied(
-                p.glass_shadow.r(),
-                p.glass_shadow.g(),
-                p.glass_shadow.b(),
-                (s_alpha * a_mul).round() as u8,
-            );
-            shapes.push(egui::Shape::rect_filled(
-                sr,
-                CornerRadius::same(radius.saturating_add(r_add as u8)),
-                sc,
-            ));
-        }
-
-        // Core colorless translucent glass surface.
-        shapes.push(egui::Shape::rect_filled(
-            rect,
-            cr,
-            if modal { p.glass_fill_strong } else { p.glass_fill },
-        ));
-
-        // Top ambient frosting sheen (neutral white -> transparent for thick-glass depth).
-        let sheen_h = (rect.height() * 0.36).clamp(14.0, 72.0);
-        let sheen_top = if p.is_light {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 118)
-        } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 24)
-        };
-        let mut top_sheen = Mesh::default();
-        top_sheen.colored_vertex(rect.left_top(), sheen_top);
-        top_sheen.colored_vertex(rect.right_top(), sheen_top);
-        top_sheen.colored_vertex(pos2(rect.right(), rect.top() + sheen_h), Color32::TRANSPARENT);
-        top_sheen.colored_vertex(pos2(rect.left(), rect.top() + sheen_h), Color32::TRANSPARENT);
-        top_sheen.add_triangle(0, 1, 2);
-        top_sheen.add_triangle(0, 2, 3);
-        shapes.push(egui::Shape::mesh(top_sheen));
-
-        // Subtle lower-half grounding wash so panels feel like real curved glass, not flat planes.
-        if !modal && rect.height() > 28.0 {
-            let bot_h = (rect.height() * 0.28).clamp(12.0, 56.0);
-            let bot_col = if p.is_light {
-                Color32::from_rgba_unmultiplied(15, 23, 42, 8)
-            } else {
-                Color32::from_rgba_unmultiplied(0, 0, 0, 18)
-            };
-            let mut bot_wash = Mesh::default();
-            bot_wash.colored_vertex(pos2(rect.left(), rect.bottom() - bot_h), Color32::TRANSPARENT);
-            bot_wash.colored_vertex(pos2(rect.right(), rect.bottom() - bot_h), Color32::TRANSPARENT);
-            bot_wash.colored_vertex(rect.right_bottom(), bot_col);
-            bot_wash.colored_vertex(rect.left_bottom(), bot_col);
-            bot_wash.add_triangle(0, 1, 2);
-            bot_wash.add_triangle(0, 2, 3);
-            shapes.push(egui::Shape::mesh(bot_wash));
-        }
-
-        // Subtle inner rim and crisp outer rounded border.
-        shapes.push(egui::Shape::rect_stroke(
-            rect.shrink(1.0),
-            CornerRadius::same(radius.saturating_sub(1)),
-            Stroke::new(1.0, p.glass_rim_inner),
-            StrokeKind::Inside,
-        ));
-        shapes.push(egui::Shape::rect_stroke(
-            rect,
-            cr,
-            Stroke::new(1.0, p.glass_border),
-            StrokeKind::Inside,
-        ));
-
-        // Bright 2-layer feathered top specular highlight hairline.
-        let inset = (radius as f32).max(6.0);
-        if rect.width() > inset * 2.4 {
-            let x0 = rect.left() + inset;
-            let x1 = rect.right() - inset;
-            let halo = with_alpha(
-                p.glass_rim_top,
-                (p.glass_rim_top.a() as f32 * 0.36).round() as u8,
-            );
-            shapes.push(egui::Shape::line_segment(
-                [pos2(x0, rect.top() + 1.15), pos2(x1, rect.top() + 1.15)],
-                Stroke::new(2.2, halo),
-            ));
-            shapes.push(egui::Shape::line_segment(
-                [pos2(x0, rect.top() + 0.65), pos2(x1, rect.top() + 0.65)],
-                Stroke::new(1.0, p.glass_rim_top),
-            ));
-
-            // Delicate bottom inner reflection hairline.
-            let b_alpha = if p.is_light { 132 } else { 28 };
-            let b_col = Color32::from_rgba_unmultiplied(255, 255, 255, b_alpha);
-            shapes.push(egui::Shape::line_segment(
-                [pos2(x0, rect.bottom() - 1.15), pos2(x1, rect.bottom() - 1.15)],
-                Stroke::new(0.85, b_col),
-            ));
-        }
-    }
-    ui.painter().set(bg_idx, egui::Shape::Vec(shapes));
-    inner
+/// Primary glossy accent pill button (12px rounded corners, smooth animated hover glow & press feedback).
+pub fn accent_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
+    glossy_pill_button(ui, text, p.accent, "accent_btn")
 }
 
-/// Primary accent glass button with subtle hover glow and crisp specular rim.
-pub fn accent_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
+/// Antagonistic/destructive glossy pill button (12px rounded corners, using `p.danger`).
+#[allow(dead_code)]
+pub fn danger_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
+    glossy_pill_button(ui, text, p.danger, "danger_btn")
+}
+
+/// Neutral frosted Apple Liquid Glass pill button (12px rounded corners, smooth hover/press feedback).
+#[allow(dead_code)]
+pub fn glass_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(13.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
-    let pad = Vec2::new(13.0, 6.0);
+        .layout_no_wrap(text.to_owned(), font, p.text_primary);
+    let pad = Vec2::new(14.0, 6.5);
     let size = galley.size() + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-    let cr = CornerRadius::same(9);
+    const RADIUS: u8 = 12;
+    let cr = CornerRadius::same(RADIUS);
 
+    let ctx = ui.ctx();
+    let hover = ctx.animate_value_with_time(
+        resp.id.with("glass_btn_hover"),
+        if resp.hovered() { 1.0 } else { 0.0 },
+        0.16,
+    );
+    let press = ctx.animate_value_with_time(
+        resp.id.with("glass_btn_press"),
+        if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 },
+        0.08,
+    );
+
+    let draw_rect = rect.shrink(press * 0.6).translate(vec2(0.0, press * 0.8));
     let painter = ui.painter();
-    if resp.hovered() && !resp.is_pointer_button_down_on() {
-        paint_accent_glow(painter, rect, 9, p.accent, 0.72);
-    }
 
-    let fill_alpha = if resp.is_pointer_button_down_on() {
-        245
-    } else if resp.hovered() {
-        232
-    } else {
-        212
-    };
-    let fill = with_alpha(p.accent, fill_alpha);
-    painter.rect_filled(rect, cr, fill);
+    let fill = lerp_color(
+        p.glass_fill,
+        p.glass_fill_hover,
+        (hover * 0.9 + press * 0.25).min(1.0),
+    );
+    painter.rect_filled(draw_rect, cr, fill);
 
-    // Subtle top specular wash inside the accent pill.
-    let sheen_h = (rect.height() * 0.45).max(8.0);
-    let mut sheen = Mesh::default();
-    let hi = Color32::from_rgba_unmultiplied(255, 255, 255, if resp.hovered() { 54 } else { 38 });
-    sheen.colored_vertex(rect.left_top() + vec2(1.0, 0.0), hi);
-    sheen.colored_vertex(rect.right_top() - vec2(1.0, 0.0), hi);
-    sheen.colored_vertex(pos2(rect.right() - 1.0, rect.top() + sheen_h), Color32::TRANSPARENT);
-    sheen.colored_vertex(pos2(rect.left() + 1.0, rect.top() + sheen_h), Color32::TRANSPARENT);
-    sheen.add_triangle(0, 1, 2);
-    sheen.add_triangle(0, 2, 3);
-    painter.add(egui::Shape::mesh(sheen));
+    let border_col = lerp_color(p.glass_border, p.glass_rim_top, hover * 0.75);
+    painter.rect_stroke(draw_rect, cr, Stroke::new(1.0, border_col), StrokeKind::Inside);
 
-    let rim_alpha = if resp.hovered() { 130 } else { 88 };
+    let inner_rim_a = if p.is_light { 120.0 } else { 36.0 } * (0.85 + hover * 0.35);
     painter.rect_stroke(
-        rect,
-        cr,
-        Stroke::new(1.0, with_alpha(Color32::WHITE, rim_alpha)),
+        draw_rect.shrink(1.0),
+        CornerRadius::same(RADIUS.saturating_sub(1)),
+        Stroke::new(
+            1.0,
+            Color32::from_rgba_unmultiplied(
+                255,
+                255,
+                255,
+                inner_rim_a.clamp(0.0, 255.0).round() as u8,
+            ),
+        ),
         StrokeKind::Inside,
     );
 
-    if rect.width() > 20.0 {
-        painter.line_segment(
-            [
-                pos2(rect.left() + 8.0, rect.top() + 0.75),
-                pos2(rect.right() - 8.0, rect.top() + 0.75),
-            ],
-            Stroke::new(0.9, with_alpha(Color32::WHITE, if resp.hovered() { 165 } else { 120 })),
-        );
+    let text_pos = draw_rect.center() - galley.size() * 0.5;
+    painter.galley(text_pos, galley, p.text_primary);
+    resp
+}
+
+fn glossy_pill_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    base_color: Color32,
+    id_tag: &str,
+) -> egui::Response {
+    let fg = contrast_text(base_color);
+    let font = egui::FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, fg);
+    let pad = Vec2::new(15.0, 6.5);
+    let size = galley.size() + pad * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    const RADIUS: u8 = 12;
+    let cr = CornerRadius::same(RADIUS);
+
+    let ctx = ui.ctx();
+    let hover = ctx.animate_value_with_time(
+        resp.id.with((id_tag, "hover")),
+        if resp.hovered() { 1.0 } else { 0.0 },
+        0.16,
+    );
+    let press = ctx.animate_value_with_time(
+        resp.id.with((id_tag, "press")),
+        if resp.is_pointer_button_down_on() { 1.0 } else { 0.0 },
+        0.08,
+    );
+
+    let draw_rect = rect.shrink(press * 0.7).translate(vec2(0.0, press * 0.8));
+    let painter = ui.painter();
+
+    let glow_strength = (hover * (1.0 - press * 0.55) * 0.84).clamp(0.0, 1.0);
+    if glow_strength > 0.01 {
+        paint_accent_glow(painter, draw_rect, RADIUS, base_color, glow_strength);
     }
 
-    let text_pos = rect.center() - galley.size() * 0.5;
-    painter.galley(text_pos, galley, Color32::WHITE);
+    let deep_col = lerp_color(base_color, Color32::BLACK, 0.12);
+    let base_fill = with_alpha(deep_col, 232);
+    let hover_fill = with_alpha(lerp_color(base_color, Color32::WHITE, 0.06), 244);
+    let press_fill = with_alpha(lerp_color(deep_col, Color32::BLACK, 0.08), 252);
+    let fill = lerp_color(lerp_color(base_fill, hover_fill, hover), press_fill, press);
+    painter.rect_filled(draw_rect, cr, fill);
+
+    let rim_col = if fg == Color32::WHITE {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(15, 23, 42)
+    };
+    let rim_alpha = (60.0 + hover * 44.0 - press * 18.0)
+        .clamp(0.0, 255.0)
+        .round() as u8;
+    painter.rect_stroke(
+        draw_rect,
+        cr,
+        Stroke::new(1.0, with_alpha(rim_col, rim_alpha)),
+        StrokeKind::Inside,
+    );
+
+    let text_pos = draw_rect.center() - galley.size() * 0.5;
+    painter.galley(text_pos, galley, fg);
     resp
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t.clamp(0.0, 1.0)).round() as u8
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    Color32::from_rgba_unmultiplied(
+        lerp_u8(a.r(), b.r(), t),
+        lerp_u8(a.g(), b.g(), t),
+        lerp_u8(a.b(), b.b(), t),
+        lerp_u8(a.a(), b.a(), t),
+    )
 }

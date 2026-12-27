@@ -1,150 +1,82 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <!-- Continuous Apple-grade squircle clip -->
-    <clipPath id="squircleClip">
-      <path d="M42 6 H86 C108 6 122 20 122 42 V86 C122 108 108 122 86 122 H42 C20 122 6 108 6 86 V42 C6 20 20 6 42 6 Z"/>
+    <clipPath id="sqClip">
+      <path d="M40 6 H88 C108 6 122 20 122 40 V88 C122 108 108 122 88 122 H40 C20 122 6 108 6 88 V40 C6 20 20 6 40 6 Z"/>
     </clipPath>
 
-    <!-- Obsidian / indigo base -->
-    <linearGradient id="bgBase" x1="12" y1="6" x2="116" y2="122" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#141E38"/>
-      <stop offset="48%" stop-color="#0A0F20"/>
-      <stop offset="100%" stop-color="#050712"/>
+    <linearGradient id="bgGrad" x1="12" y1="6" x2="116" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14223D"/>
+      <stop offset="52%" stop-color="#0A1021"/>
+      <stop offset="100%" stop-color="#050812"/>
     </linearGradient>
 
-    <!-- Diagonal cyan-to-violet ambient mesh glow -->
-    <radialGradient id="meshCyan" cx="22%" cy="18%" r="62%">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.46"/>
-      <stop offset="52%" stop-color="#0284C7" stop-opacity="0.16"/>
+    <radialGradient id="glowA" cx="22%" cy="18%" r="64%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.44"/>
+      <stop offset="55%" stop-color="#0284C7" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
     </radialGradient>
 
-    <radialGradient id="meshViolet" cx="80%" cy="84%" r="66%">
-      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.50"/>
-      <stop offset="52%" stop-color="#4F46E5" stop-opacity="0.18"/>
+    <radialGradient id="glowB" cx="82%" cy="84%" r="66%">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.46"/>
+      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#4F46E5" stop-opacity="0"/>
     </radialGradient>
 
-    <radialGradient id="coreGlow" cx="50%" cy="50%" r="42%">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Frosted top dome sheen (soft optical fade, no hard edge) -->
-    <linearGradient id="topSheen" x1="64" y1="6" x2="64" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20"/>
-      <stop offset="40%" stop-color="#E0F2FE" stop-opacity="0.06"/>
+    <linearGradient id="topWash" x1="64" y1="6" x2="64" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
 
-    <linearGradient id="diagBeam" x1="16" y1="10" x2="108" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.05"/>
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.015"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="rimGrad" x1="14" y1="6" x2="114" y2="122" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#A5B4FC" stop-opacity="0.46"/>
     </linearGradient>
 
-    <!-- Crisp specular squircle rim -->
-    <linearGradient id="rimStroke" x1="16" y1="6" x2="112" y2="122" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.72"/>
-      <stop offset="28%" stop-color="#67E8F9" stop-opacity="0.34"/>
-      <stop offset="68%" stop-color="#6366F1" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.48"/>
+    <linearGradient id="tierBot" x1="28" y1="74" x2="100" y2="102" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA5E9" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.68"/>
     </linearGradient>
 
-    <!-- Slab gradients (bottom -> middle -> top) -->
-    <linearGradient id="slabBotTop" x1="28" y1="68" x2="100" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.72"/>
-      <stop offset="55%" stop-color="#4F46E5" stop-opacity="0.78"/>
-      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0.82"/>
-    </linearGradient>
-    <linearGradient id="slabBotEdge" x1="28" y1="84" x2="100" y2="104" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0C4A6E"/>
-      <stop offset="50%" stop-color="#312E81"/>
-      <stop offset="100%" stop-color="#4C1D95"/>
+    <linearGradient id="tierMid" x1="28" y1="53" x2="100" y2="81" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#4F46E5" stop-opacity="0.84"/>
     </linearGradient>
 
-    <linearGradient id="slabMidTop" x1="28" y1="49" x2="100" y2="77" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.86"/>
-      <stop offset="52%" stop-color="#3B82F6" stop-opacity="0.88"/>
-      <stop offset="100%" stop-color="#6366F1" stop-opacity="0.90"/>
-    </linearGradient>
-    <linearGradient id="slabMidEdge" x1="28" y1="65" x2="100" y2="85" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0369A1"/>
-      <stop offset="50%" stop-color="#1E3A8A"/>
-      <stop offset="100%" stop-color="#4338CA"/>
-    </linearGradient>
-
-    <linearGradient id="slabTopFace" x1="28" y1="30" x2="100" y2="58" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tierTop" x1="28" y1="30" x2="100" y2="60" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#E0F2FE"/>
-      <stop offset="40%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
       <stop offset="100%" stop-color="#818CF8"/>
     </linearGradient>
-    <linearGradient id="slabTopEdge" x1="28" y1="46" x2="100" y2="66" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0284C7"/>
-      <stop offset="50%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
-    </linearGradient>
 
-    <!-- Luminous electric shard / bolt -->
-    <linearGradient id="boltFill" x1="72" y1="18" x2="54" y2="110" gradientUnits="userSpaceOnUse">
+    <linearGradient id="sparkGrad" x1="72" y1="18" x2="56" y2="108" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="28%" stop-color="#E0F2FE"/>
-      <stop offset="65%" stop-color="#67E8F9"/>
-      <stop offset="100%" stop-color="#C4B5FD"/>
-    </linearGradient>
-    <linearGradient id="boltFacet" x1="72" y1="22" x2="46" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.85"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="55%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
     </linearGradient>
   </defs>
 
-  <!-- Subtle outer depth lip (pure vector, zero filter) -->
-  <path d="M42 7.5 H86 C108 7.5 122 21.5 122 43.5 V87.5 C122 109.5 108 123.5 86 123.5 H42 C20 123.5 6 109.5 6 87.5 V43.5 C6 21.5 20 7.5 42 7.5 Z" fill="#02040A" fill-opacity="0.45"/>
-
-  <!-- Squircle background & ambient glass lighting -->
-  <g clip-path="url(#squircleClip)">
-    <rect x="6" y="6" width="116" height="116" fill="url(#bgBase)"/>
-    <rect x="6" y="6" width="116" height="116" fill="url(#meshCyan)"/>
-    <rect x="6" y="6" width="116" height="116" fill="url(#meshViolet)"/>
-    <rect x="6" y="6" width="116" height="116" fill="url(#coreGlow)"/>
-
-    <!-- Subtle refractive diagonal glass beam -->
-    <path d="M-12 88 L108 -14 L142 18 L22 120 Z" fill="url(#diagBeam)"/>
-
-    <!-- Soft frosted top specular wash -->
-    <rect x="6" y="6" width="116" height="54" fill="url(#topSheen)"/>
+  <!-- Squircle container -->
+  <g clip-path="url(#sqClip)">
+    <rect x="6" y="6" width="116" height="116" fill="url(#bgGrad)"/>
+    <rect x="6" y="6" width="116" height="116" fill="url(#glowA)"/>
+    <rect x="6" y="6" width="116" height="116" fill="url(#glowB)"/>
+    <rect x="6" y="6" width="116" height="50" fill="url(#topWash)"/>
   </g>
 
-  <!-- Crisp outer specular rim & inner hairline -->
-  <path d="M42 6.75 H86 C107.6 6.75 121.25 20.4 121.25 42 V86 C121.25 107.6 107.6 121.25 86 121.25 H42 C20.4 121.25 6.75 107.6 6.75 86 V42 C6.75 20.4 20.4 6.75 42 6.75 Z" stroke="url(#rimStroke)" stroke-width="1.5"/>
-  <path d="M44 10.5 H84 C104 10.5 117.5 24 117.5 44 V84 C117.5 104 104 117.5 84 117.5 H44 C24 117.5 10.5 104 10.5 84 V44 C10.5 24 24 10.5 44 10.5 Z" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1"/>
+  <!-- Specular glass rim -->
+  <path d="M40 6.75 H88 C107.6 6.75 121.25 20.4 121.25 40 V88 C121.25 107.6 107.6 121.25 88 121.25 H40 C20.4 121.25 6.75 107.6 6.75 88 V40 C6.75 20.4 20.4 6.75 40 6.75 Z" stroke="url(#rimGrad)" stroke-width="1.5"/>
 
-  <!-- Layered isometric glass data vault slabs -->
-  <g>
-    <!-- Bottom tier -->
-    <path d="M27.5 82.5 L64 99 L100.5 82.5 V88.5 C100.5 90.2 99.5 91.7 98 92.4 L66.6 106.5 C64.9 107.2 63.1 107.2 61.4 106.5 L30 92.4 C28.5 91.7 27.5 90.2 27.5 88.5 Z" fill="url(#slabBotEdge)"/>
-    <path d="M61.4 66.5 C63.1 65.8 64.9 65.8 66.6 66.5 L98.4 80.7 C101.2 82 101.2 85.4 98.4 86.7 L66.6 100.9 C64.9 101.6 63.1 101.6 61.4 100.9 L29.6 86.7 C26.8 85.4 26.8 82 29.6 80.7 Z" fill="url(#slabBotTop)"/>
-    <path d="M61.4 66.5 C63.1 65.8 64.9 65.8 66.6 66.5 L98.4 80.7 C101.2 82 101.2 85.4 98.4 86.7 L66.6 100.9 C64.9 101.6 63.1 101.6 61.4 100.9 L29.6 86.7 C26.8 85.4 26.8 82 29.6 80.7 Z" stroke="#BAE6FD" stroke-opacity="0.34" stroke-width="1"/>
+  <!-- Minimalist 3-tier isometric vault prisms -->
+  <path d="M61.6 71.2 C63.1 70.5 64.9 70.5 66.4 71.2 L97.6 84.8 C100.3 86 100.3 89.2 97.6 90.4 L66.4 104 C64.9 104.7 63.1 104.7 61.6 104 L30.4 90.4 C27.7 89.2 27.7 86 30.4 84.8 Z" fill="url(#tierBot)" stroke="#BAE6FD" stroke-opacity="0.28" stroke-width="1"/>
 
-    <!-- Middle tier -->
-    <path d="M27.5 63.5 L64 80 L100.5 63.5 V69.5 C100.5 71.2 99.5 72.7 98 73.4 L66.6 87.5 C64.9 88.2 63.1 88.2 61.4 87.5 L30 73.4 C28.5 72.7 27.5 71.2 27.5 69.5 Z" fill="url(#slabMidEdge)"/>
-    <path d="M61.4 47.5 C63.1 46.8 64.9 46.8 66.6 47.5 L98.4 61.7 C101.2 63 101.2 66.4 98.4 67.7 L66.6 81.9 C64.9 82.6 63.1 82.6 61.4 81.9 L29.6 67.7 C26.8 66.4 26.8 63 29.6 61.7 Z" fill="url(#slabMidTop)"/>
-    <path d="M61.4 47.5 C63.1 46.8 64.9 46.8 66.6 47.5 L98.4 61.7 C101.2 63 101.2 66.4 98.4 67.7 L66.6 81.9 C64.9 82.6 63.1 82.6 61.4 81.9 L29.6 67.7 C26.8 66.4 26.8 63 29.6 61.7 Z" stroke="#E0F2FE" stroke-opacity="0.48" stroke-width="1.1"/>
+  <path d="M61.6 50.6 C63.1 49.9 64.9 49.9 66.4 50.6 L97.6 64.2 C100.3 65.4 100.3 68.6 97.6 69.8 L66.4 83.4 C64.9 84.1 63.1 84.1 61.6 83.4 L30.4 69.8 C27.7 68.6 27.7 65.4 30.4 64.2 Z" fill="url(#tierMid)" stroke="#E0F2FE" stroke-opacity="0.42" stroke-width="1.1"/>
 
-    <!-- Top tier -->
-    <path d="M27.5 44.5 L64 61 L100.5 44.5 V50.5 C100.5 52.2 99.5 53.7 98 54.4 L66.6 68.5 C64.9 69.2 63.1 69.2 61.4 68.5 L30 54.4 C28.5 53.7 27.5 52.2 27.5 50.5 Z" fill="url(#slabTopEdge)"/>
-    <path d="M61.4 28.5 C63.1 27.8 64.9 27.8 66.6 28.5 L98.4 42.7 C101.2 44 101.2 47.4 98.4 48.7 L66.6 62.9 C64.9 63.6 63.1 63.6 61.4 62.9 L29.6 48.7 C26.8 47.4 26.8 44 29.6 42.7 Z" fill="url(#slabTopFace)"/>
-    <path d="M61.4 28.5 C63.1 27.8 64.9 27.8 66.6 28.5 L98.4 42.7 C101.2 44 101.2 47.4 98.4 48.7 L66.6 62.9 C64.9 63.6 63.1 63.6 61.4 62.9 L29.6 48.7 C26.8 47.4 26.8 44 29.6 42.7 Z" stroke="#F0F9FF" stroke-opacity="0.78" stroke-width="1.2"/>
+  <path d="M61.6 29.8 C63.1 29.1 64.9 29.1 66.4 29.8 L97.6 43.4 C100.3 44.6 100.3 47.8 97.6 49 L66.4 62.6 C64.9 63.3 63.1 63.3 61.6 62.6 L30.4 49 C27.7 47.8 27.7 44.6 30.4 43.4 Z" fill="url(#tierTop)" stroke="#F0F9FF" stroke-opacity="0.72" stroke-width="1.2"/>
 
-    <!-- Subtle inner precision wafer bezel on top tier -->
-    <path d="M64 34 L88.5 45.7 L64 57.4 L39.5 45.7 Z" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="0.9"/>
-  </g>
+  <!-- Precision negative-space channel -->
+  <path d="M72.5 22.5 L46.5 62.5 H62.5 L55 104.5 L82 61.5 H66 Z" fill="#091022" stroke="#091022" stroke-width="4.2" stroke-linejoin="round"/>
 
-  <!-- Crisp refined negative-space channel splitting the vault -->
-  <path d="M72.5 21 L44.5 62 H62 L54 105.5 L83.5 61 H66 Z" fill="#060A16" stroke="#060A16" stroke-width="3.6" stroke-linejoin="round"/>
-
-  <!-- Luminous electric shard / bolt centerpiece -->
-  <path d="M72.5 21 L44.5 62 H62 L54 105.5 L83.5 61 H66 Z" fill="url(#boltFill)" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="0.7" stroke-linejoin="round"/>
-  <!-- Upper crystal facet highlight -->
-  <path d="M70.8 26.5 L49.2 59.5 H61.8 L67.4 49.8 Z" fill="url(#boltFacet)"/>
+  <!-- Sharp electric spark cutout centerpiece -->
+  <path d="M72.5 22.5 L46.5 62.5 H62.5 L55 104.5 L82 61.5 H66 Z" fill="url(#sparkGrad)"/>
 </svg>

@@ -86,8 +86,8 @@ pub fn build_select_page_sql(
         "*"
     };
     let mut sql = format!("SELECT {cols} FROM {target}");
-    let filter = where_filter.trim();
-    if !filter.is_empty() {
+    let filter = extract_where_condition(where_filter.trim());
+    if !filter.is_empty() && looks_like_sql_where(filter) {
         let first_stmt = split_statements_for_engine(engine, filter)
             .into_iter()
             .next()
@@ -106,6 +106,131 @@ pub fn build_select_page_sql(
     }
     sql.push_str(&format!(" LIMIT {limit} OFFSET {offset}"));
     sql
+}
+
+/// If the user accidentally pastes a full `SELECT ... FROM ... WHERE <cond>`, extract `<cond>`.
+pub fn extract_where_condition(input: &str) -> &str {
+    let trimmed = input.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("SELECT ")
+        && let Some(pos) = upper.find(" WHERE ")
+    {
+        return trimmed[pos + 7..].trim();
+    }
+    trimmed
+}
+
+/// Returns true if the filter looks like a SQL WHERE expression (vs plain text search like `Antos`
+/// or numeric shorthand like `>10`).
+pub fn looks_like_sql_where(input: &str) -> bool {
+    let t = input.trim();
+    if t.is_empty() {
+        return false;
+    }
+    // Numeric comparison shorthand (`>10`, `<= 5`, `!=3`, `=42`) is handled smartly across all columns.
+    if parse_numeric_filter(t).is_some() {
+        return false;
+    }
+    let upper = t.to_ascii_uppercase();
+    const SQL_MARKERS: &[&str] = &[
+        " LIKE ", " ILIKE ", " AND ", " OR ", " IS NULL", " IS NOT ", " IN (", " IN(", " BETWEEN ",
+        " NOT ", " REGEXP ", " SIMILAR ",
+    ];
+    if SQL_MARKERS.iter().any(|m| upper.contains(m)) {
+        return true;
+    }
+    t.contains('=') || t.contains('<') || t.contains('>') || t.contains('\'')
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NumCmp {
+    Gt(f64),
+    Gte(f64),
+    Lt(f64),
+    Lte(f64),
+    Eq(f64),
+    Neq(f64),
+}
+
+/// Parses shorthand like `>10`, `>= 25.5`, `<100`, `<=0`, `=42`, `!=7`, `<>7`.
+pub fn parse_numeric_filter(input: &str) -> Option<NumCmp> {
+    let t = input.trim();
+    let (op, rest) = if let Some(r) = t.strip_prefix(">=") {
+        (">=", r)
+    } else if let Some(r) = t.strip_prefix("<=") {
+        ("<=", r)
+    } else if let Some(r) = t.strip_prefix("!=") {
+        ("!=", r)
+    } else if let Some(r) = t.strip_prefix("<>") {
+        ("!=", r)
+    } else if let Some(r) = t.strip_prefix('>') {
+        (">", r)
+    } else if let Some(r) = t.strip_prefix('<') {
+        ("<", r)
+    } else if let Some(r) = t.strip_prefix('=') {
+        ("=", r)
+    } else {
+        return None;
+    };
+    let val: f64 = rest.trim().parse().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    Some(match op {
+        ">=" => NumCmp::Gte(val),
+        "<=" => NumCmp::Lte(val),
+        "!=" => NumCmp::Neq(val),
+        ">" => NumCmp::Gt(val),
+        "<" => NumCmp::Lt(val),
+        _ => NumCmp::Eq(val),
+    })
+}
+
+/// Matches a row against plain text (case-insensitive substring across all columns)
+/// or numeric shorthand (`>10`, `<5`, etc.) across all numeric columns.
+pub fn row_matches_smart_filter(row: &[CellValue], filter: &str) -> bool {
+    let t = filter.trim();
+    if t.is_empty() {
+        return true;
+    }
+    if let Some(cmp) = parse_numeric_filter(t) {
+        return row.iter().any(|cell| {
+            let num = match cell {
+                CellValue::Int(i) => Some(*i as f64),
+                CellValue::Float(s) | CellValue::Text(s) => {
+                    s.trim().parse::<f64>().ok().filter(|f| f.is_finite())
+                }
+                _ => None,
+            };
+            let Some(v) = num else {
+                return false;
+            };
+            match cmp {
+                NumCmp::Gt(x) => v > x,
+                NumCmp::Gte(x) => v >= x,
+                NumCmp::Lt(x) => v < x,
+                NumCmp::Lte(x) => v <= x,
+                NumCmp::Eq(x) => (v - x).abs() < 1e-9,
+                NumCmp::Neq(x) => (v - x).abs() >= 1e-9,
+            }
+        });
+    }
+    let needle = t.to_lowercase();
+    row.iter().any(|cell| match cell {
+        CellValue::Null => false,
+        other => other.to_owned_string().to_lowercase().contains(&needle),
+    })
+}
+
+/// Truncates very long cell strings for table display so giant blobs never stall or crash egui.
+pub fn truncate_cell_display(s: &str, max_chars: usize) -> std::borrow::Cow<'_, str> {
+    if s.chars().count() <= max_chars {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        let mut out: String = s.chars().take(max_chars).collect();
+        out.push_str("...");
+        std::borrow::Cow::Owned(out)
+    }
 }
 
 /// Splits a SQL script into individual statements while respecting quotes and comments.
