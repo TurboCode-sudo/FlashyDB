@@ -22,8 +22,8 @@ Most modern database tools wrap an entire Chromium browser just to show tables a
 
 ## Features
 
-- **Liquid Glass Interface** — Custom frosted-surface renderer in `src/glass.rs` with translucent panels, top specular rims, subtle ambient mesh gradients, and 16 built-in dark and light themes.
-- **Vector Icon System** — Crisp custom SVG icons rasterized at runtime via `resvg` 0.51.0 and `tiny-skia` 0.12.0 (`src/icons.rs`).
+- **Liquid Glass Interface** — Custom frosted-surface renderer in `src/glass.rs` with translucent panels, top specular rims, layered ambient mesh gradients, and a visual **Styles** preview popover covering 24 built-in dark and light themes.
+- **Vector Icon System** — Crisp custom SVG icons rasterized at runtime via `resvg` 0.51.0 and `tiny-skia` 0.12.0 (`src/icons.rs`), with `assets/flashydb-logo.svg` embedded as the single source of truth for the topbar and OS window icon.
 - **Connection Manager** — Create, edit, and test PostgreSQL, MySQL/MariaDB, and SQLite connections with SSL mode configuration and native CA certificate picking via `rfd`.
 - **Database Navigator** — Browsable schema/table/object tree for inspecting databases, schemas, tables, and views.
 - **Multi-Tab SQL Editor** — Independent SQL tabs with per-tab active connection and schema binding, syntax highlighting, line numbers, autocomplete, `Ctrl+Enter` execution, Run Selection, and integrated Console / History pane.
@@ -45,7 +45,7 @@ All database drivers run on `tokio` 1.55.0 through `sqlx` 0.9.1 with pure-Rust `
 
 ```mermaid
 flowchart LR
-    UI["Native UI<br/>eframe 0.38.1 / egui"] --> Glass["Liquid Glass Renderer<br/>src/glass.rs + 16 Themes"]
+    UI["Native UI<br/>eframe 0.38.1 / egui"] --> Glass["Liquid Glass Renderer<br/>src/glass.rs + 24 Themes"]
     UI --> Icons["SVG Icon Engine<br/>resvg 0.51 + tiny-skia"]
     UI --> App["App State<br/>src/app.rs"]
 
@@ -70,16 +70,16 @@ FlashyDB stores database passwords separately from `session.json` inside an encr
 - **Key derivation & protection** — Master Password mode derives a 32-byte key with `Argon2id` (`argon2` 0.5). Alternatively, a local keyfile (`flashydb.key`) can be used for automatic unlock.
 - **Memory hygiene** — Secret key material is wrapped with `zeroize` (`Zeroizing<[u8; 32]>`) so keys are wiped when dropped.
 
-## Built-in Themes (16)
+## Built-in Themes (24)
 
-All 16 themes are defined in `src/theme.rs` and apply consistently across glass panels, SQL syntax highlighting, and data grids:
+Click **Styles** in the topbar to open the live frosted-glass preview grid. All 24 themes are defined in `src/theme.rs` and apply consistently across glass panels, SQL syntax highlighting, and data grids:
 
-| Dark Themes (13) | Light Themes (3) |
+| Dark Themes (20) | Light Themes (4) |
 | --- | --- |
 | Dark | Light |
 | Tokyo Night | Catppuccin Latte |
 | Catppuccin Mocha | Solarized Light |
-| Dracula | |
+| Dracula | Nord Light |
 | Nord | |
 | Gruvbox Dark | |
 | One Dark | |
@@ -89,6 +89,13 @@ All 16 themes are defined in `src/theme.rs` and apply consistently across glass 
 | Kanagawa | |
 | Monokai Pro | |
 | GitHub Dark | |
+| Night Owl | |
+| SynthWave '84 | |
+| Ayu Mirage | |
+| Material Ocean | |
+| Cobalt2 | |
+| Horizon | |
+| Vesper | |
 
 ## Build and Run
 

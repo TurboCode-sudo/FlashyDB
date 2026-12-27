@@ -34,9 +34,13 @@ pub enum Icon {
     Copy,
 }
 
+fn logo_svg() -> &'static str {
+    include_str!("../assets/flashydb-logo.svg")
+}
+
 fn svg_body(icon: Icon) -> &'static str {
     match icon {
-        Icon::Logo => r##"<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#60A5FA"/><stop offset="55%" stop-color="#818CF8"/><stop offset="100%" stop-color="#C084FC"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient></defs><rect x="2" y="2" width="20" height="20" rx="6" fill="url(#g)"/><rect x="2.5" y="2.5" width="19" height="9.5" rx="5.5" fill="url(#s)"/><rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="0.9"/><ellipse cx="12" cy="8.2" rx="5.2" ry="2.0" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round"/><path d="M6.8 8.2v7.6c0 1.15 2.33 2.0 5.2 2.0s5.2-.85 5.2-2.0V8.2" fill="none" stroke="#FFFFFF" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.8 12c0 1.15 2.33 2.0 5.2 2.0s5.2-.85 5.2-2.0" fill="none" stroke="#FFFFFF" stroke-width="1.55" stroke-linecap="round"/>"##,
+        Icon::Logo => "",
         Icon::Database => r#"<ellipse cx="12" cy="5.5" rx="7" ry="2.7" fill="none" stroke="CURRENT" stroke-width="1.75" stroke-linecap="round"/><path d="M5 5.5v13c0 1.5 3.13 2.7 7 2.7s7-1.2 7-2.7v-13" fill="none" stroke="CURRENT" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12c0 1.5 3.13 2.7 7 2.7s7-1.2 7-2.7" fill="none" stroke="CURRENT" stroke-width="1.55" stroke-linecap="round"/>"#,
         Icon::Table => r#"<rect x="3" y="4" width="18" height="16" rx="2.2" fill="none" stroke="CURRENT" stroke-width="1.75" stroke-linejoin="round"/><path d="M3 9h18M9 9v11M15 9v11M3 14.5h18" fill="none" stroke="CURRENT" stroke-width="1.55" stroke-linecap="round"/>"#,
         Icon::View => r#"<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" fill="none" stroke="CURRENT" stroke-width="1.75" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.75" fill="none" stroke="CURRENT" stroke-width="1.75"/>"#,
@@ -78,12 +82,8 @@ pub fn render_svg_rgba(svg: &str, size: u32) -> Option<Vec<u8>> {
 }
 
 pub fn app_window_icon() -> Option<egui::IconData> {
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{}</svg>"#,
-        svg_body(Icon::Logo)
-    );
-    let size = 64u32;
-    let rgba = render_svg_rgba(&svg, size)?;
+    let size = 128u32;
+    let rgba = render_svg_rgba(logo_svg(), size)?;
     // Confirm roundtrip with `image` crate for window icon validity
     let img = image::RgbaImage::from_raw(size, size, rgba)?;
     Some(egui::IconData {
@@ -115,11 +115,15 @@ impl IconCache {
         let key = (icon, px, key_color);
         if !self.textures.contains_key(&key) {
             let hex = format!("#{:02X}{:02X}{:02X}", key_color.r(), key_color.g(), key_color.b());
-            let body = svg_body(icon).replace("CURRENT", &hex);
-            let svg = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#
-            );
-            let rgba = render_svg_rgba(&svg, px)?;
+            let rgba = if icon == Icon::Logo {
+                render_svg_rgba(logo_svg(), px)?
+            } else {
+                let body = svg_body(icon).replace("CURRENT", &hex);
+                let svg = format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#
+                );
+                render_svg_rgba(&svg, px)?
+            };
             let img = ColorImage::from_rgba_unmultiplied([px as usize, px as usize], &rgba);
             let handle = ctx.load_texture(
                 format!("icon_{icon:?}_{px}_{hex}"),

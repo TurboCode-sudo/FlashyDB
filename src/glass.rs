@@ -14,46 +14,69 @@ pub fn paint_ambient_backdrop(painter: &Painter, rect: Rect, p: &Palette) {
     let h = rect.height().max(1.0);
     let span = w.max(h);
 
-    let alpha_main = if p.is_light { 62 } else { 48 };
-    let alpha_mid = if p.is_light { 44 } else { 32 };
-    let alpha_soft = if p.is_light { 34 } else { 22 };
+    let alpha_main = if p.is_light { 88 } else { 78 };
+    let alpha_mid = if p.is_light { 66 } else { 56 };
+    let alpha_soft = if p.is_light { 46 } else { 36 };
+    let alpha_counter = if p.is_light { 34 } else { 28 };
 
-    // Layered multi-ring radial glows for silky smooth Gaussian-like falloff.
+    // Layered multi-ring Gaussian radial glows so colorless frosted glass picks up
+    // rich, uneven ambient color in both light and dark themes.
     paint_radial_glow(
         painter,
-        pos2(rect.left() + w * 0.12, rect.top() + h * 0.08),
-        span * 0.58,
+        pos2(rect.left() + w * 0.10, rect.top() + h * 0.06),
+        span * 0.60,
         with_alpha(p.mesh_a, alpha_main),
     );
     paint_radial_glow(
         painter,
-        pos2(rect.left() + w * 0.88, rect.top() + h * 0.16),
-        span * 0.52,
+        pos2(rect.left() + w * 0.90, rect.top() + h * 0.14),
+        span * 0.54,
         with_alpha(p.mesh_b, alpha_main),
     );
     paint_radial_glow(
         painter,
-        pos2(rect.left() + w * 0.56, rect.top() + h * 0.94),
-        span * 0.58,
+        pos2(rect.left() + w * 0.58, rect.top() + h * 0.95),
+        span * 0.62,
         with_alpha(p.mesh_c, alpha_mid),
     );
     paint_radial_glow(
         painter,
-        pos2(rect.left() + w * 0.18, rect.top() + h * 0.82),
-        span * 0.42,
+        pos2(rect.left() + w * 0.16, rect.top() + h * 0.84),
+        span * 0.46,
         with_alpha(p.mesh_b, alpha_soft),
     );
+    // Secondary counter-glow anchors for smooth cross-canvas depth behind side & center panels.
+    paint_radial_glow(
+        painter,
+        pos2(rect.left() + w * 0.46, rect.top() + h * 0.24),
+        span * 0.38,
+        with_alpha(p.mesh_c, alpha_counter),
+    );
+    paint_radial_glow(
+        painter,
+        pos2(rect.left() + w * 0.86, rect.top() + h * 0.72),
+        span * 0.40,
+        with_alpha(p.mesh_a, alpha_counter),
+    );
 
-    // Subtle diagonal satin sheen for atmospheric depth without washing out contrast.
+    // Subtle upper atmospheric catchlight for luminous floating topbar depth.
+    paint_radial_glow(
+        painter,
+        pos2(rect.left() + w * 0.50, rect.top() - h * 0.06),
+        span * 0.48,
+        Color32::from_rgba_unmultiplied(255, 255, 255, if p.is_light { 72 } else { 14 }),
+    );
+
+    // Delicate diagonal satin sheen for depth without washing out contrast.
     let sheen_hi = if p.is_light {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 56)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 9)
+        Color32::from_rgba_unmultiplied(255, 255, 255, 13)
     };
     let sheen_lo = if p.is_light {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+        Color32::from_rgba_unmultiplied(15, 23, 42, 16)
     } else {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 28)
+        Color32::from_rgba_unmultiplied(0, 0, 0, 38)
     };
     let mut satin = Mesh::default();
     satin.colored_vertex(rect.left_top(), sheen_hi);
@@ -67,8 +90,14 @@ pub fn paint_ambient_backdrop(painter: &Painter, rect: Rect, p: &Palette) {
 
 /// Smooth concentric multi-ring radial gradient mesh (zero banding, single draw call).
 fn paint_radial_glow(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
-    const SEGMENTS: usize = 40;
-    const RINGS: &[(f32, f32)] = &[(0.30, 0.62), (0.64, 0.22), (1.0, 0.0)];
+    const SEGMENTS: usize = 48;
+    const RINGS: &[(f32, f32)] = &[
+        (0.20, 0.80),
+        (0.40, 0.52),
+        (0.62, 0.26),
+        (0.82, 0.08),
+        (1.00, 0.00),
+    ];
 
     let mut mesh = Mesh::default();
     let ring_stride = SEGMENTS + 1;
@@ -178,7 +207,7 @@ pub fn show_glass_box<R>(
         .show(ui, add_contents);
     let rect = inner.response.rect;
 
-    let mut shapes = Vec::with_capacity(10);
+    let mut shapes = Vec::with_capacity(12);
     if rect.width() >= 2.0 && rect.height() >= 2.0 {
         let cr = CornerRadius::same(radius);
 
@@ -186,14 +215,14 @@ pub fn show_glass_box<R>(
         let s_alpha = p.glass_shadow.a() as f32;
         let shadow_layers: &[(f32, f32, f32, f32)] = if modal {
             &[
-                (7.0, 14.0, 0.24, 6.0),
-                (4.0, 9.0, 0.40, 4.0),
+                (8.0, 16.0, 0.22, 7.0),
+                (4.5, 10.0, 0.38, 4.0),
                 (1.5, 4.0, 0.56, 2.0),
             ]
         } else {
             &[
-                (4.0, 7.0, 0.20, 4.0),
-                (2.0, 4.0, 0.34, 2.0),
+                (4.5, 8.0, 0.18, 4.0),
+                (2.2, 4.0, 0.32, 2.0),
                 (0.75, 2.0, 0.46, 1.0),
             ]
         };
@@ -212,19 +241,19 @@ pub fn show_glass_box<R>(
             ));
         }
 
-        // Core translucent glass surface.
+        // Core colorless translucent glass surface.
         shapes.push(egui::Shape::rect_filled(
             rect,
             cr,
             if modal { p.glass_fill_strong } else { p.glass_fill },
         ));
 
-        // Top ambient frosting sheen (soft vertical gradient fading into the glass body).
-        let sheen_h = (rect.height() * 0.34).clamp(12.0, 64.0);
+        // Top ambient frosting sheen (neutral white -> transparent for thick-glass depth).
+        let sheen_h = (rect.height() * 0.36).clamp(14.0, 72.0);
         let sheen_top = if p.is_light {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 108)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 118)
         } else {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 24)
         };
         let mut top_sheen = Mesh::default();
         top_sheen.colored_vertex(rect.left_top(), sheen_top);
@@ -235,7 +264,25 @@ pub fn show_glass_box<R>(
         top_sheen.add_triangle(0, 2, 3);
         shapes.push(egui::Shape::mesh(top_sheen));
 
-        // Subtle inner rim and crisp outer border.
+        // Subtle lower-half grounding wash so panels feel like real curved glass, not flat planes.
+        if !modal && rect.height() > 28.0 {
+            let bot_h = (rect.height() * 0.28).clamp(12.0, 56.0);
+            let bot_col = if p.is_light {
+                Color32::from_rgba_unmultiplied(15, 23, 42, 8)
+            } else {
+                Color32::from_rgba_unmultiplied(0, 0, 0, 18)
+            };
+            let mut bot_wash = Mesh::default();
+            bot_wash.colored_vertex(pos2(rect.left(), rect.bottom() - bot_h), Color32::TRANSPARENT);
+            bot_wash.colored_vertex(pos2(rect.right(), rect.bottom() - bot_h), Color32::TRANSPARENT);
+            bot_wash.colored_vertex(rect.right_bottom(), bot_col);
+            bot_wash.colored_vertex(rect.left_bottom(), bot_col);
+            bot_wash.add_triangle(0, 1, 2);
+            bot_wash.add_triangle(0, 2, 3);
+            shapes.push(egui::Shape::mesh(bot_wash));
+        }
+
+        // Subtle inner rim and crisp outer rounded border.
         shapes.push(egui::Shape::rect_stroke(
             rect.shrink(1.0),
             CornerRadius::same(radius.saturating_sub(1)),
@@ -249,18 +296,18 @@ pub fn show_glass_box<R>(
             StrokeKind::Inside,
         ));
 
-        // Bright feathered top specular highlight strip.
+        // Bright 2-layer feathered top specular highlight hairline.
         let inset = (radius as f32).max(6.0);
         if rect.width() > inset * 2.4 {
             let x0 = rect.left() + inset;
             let x1 = rect.right() - inset;
             let halo = with_alpha(
                 p.glass_rim_top,
-                (p.glass_rim_top.a() as f32 * 0.34).round() as u8,
+                (p.glass_rim_top.a() as f32 * 0.36).round() as u8,
             );
             shapes.push(egui::Shape::line_segment(
-                [pos2(x0, rect.top() + 1.1), pos2(x1, rect.top() + 1.1)],
-                Stroke::new(2.0, halo),
+                [pos2(x0, rect.top() + 1.15), pos2(x1, rect.top() + 1.15)],
+                Stroke::new(2.2, halo),
             ));
             shapes.push(egui::Shape::line_segment(
                 [pos2(x0, rect.top() + 0.65), pos2(x1, rect.top() + 0.65)],
@@ -268,7 +315,7 @@ pub fn show_glass_box<R>(
             ));
 
             // Delicate bottom inner reflection hairline.
-            let b_alpha = if p.is_light { 120 } else { 24 };
+            let b_alpha = if p.is_light { 132 } else { 28 };
             let b_col = Color32::from_rgba_unmultiplied(255, 255, 255, b_alpha);
             shapes.push(egui::Shape::line_segment(
                 [pos2(x0, rect.bottom() - 1.15), pos2(x1, rect.bottom() - 1.15)],
