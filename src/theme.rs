@@ -457,6 +457,7 @@ impl ThemeId {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
+    pub style: crate::style::StyleTokens,
     pub is_light: bool,
     pub bg_base: Color32,
     pub mesh_a: Color32,
@@ -512,6 +513,7 @@ fn dark_palette(
     sql_func: Color32,
 ) -> Palette {
     Palette {
+        style: crate::style::StyleTokens::STANDARD,
         is_light: false,
         bg_base,
         mesh_a,
@@ -568,6 +570,7 @@ fn light_palette(
     sql_func: Color32,
 ) -> Palette {
     Palette {
+        style: crate::style::StyleTokens::STANDARD,
         is_light: true,
         bg_base,
         mesh_a,
@@ -616,14 +619,10 @@ pub fn with_alpha(c: Color32, a: u8) -> Color32 {
 
 /// Returns crisp dark or white text color depending on the background's relative luminance.
 pub fn contrast_text(bg: Color32) -> Color32 {
-    let r = bg.r() as f32 / 255.0;
-    let g = bg.g() as f32 / 255.0;
-    let b = bg.b() as f32 / 255.0;
-    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    if lum > 0.56 {
-        rgb(0x0F172A)
-    } else {
+    if crate::style::contrast(bg, Color32::WHITE) >= 4.5 {
         Color32::WHITE
+    } else {
+        Color32::BLACK
     }
 }
 
@@ -636,8 +635,8 @@ pub fn apply_egui_theme(ctx: &egui::Context, p: &Palette) {
     visuals.panel_fill = Color32::TRANSPARENT;
     visuals.window_fill = p.glass_fill_strong;
     visuals.window_stroke = Stroke::new(1.0, p.glass_border);
-    visuals.window_corner_radius = CornerRadius::same(20);
-    visuals.menu_corner_radius = CornerRadius::same(16);
+    visuals.window_corner_radius = CornerRadius::same(p.style.panel_radius);
+    visuals.menu_corner_radius = CornerRadius::same(p.style.menu_radius);
     visuals.window_shadow = egui::epaint::Shadow {
         offset: [0, 8],
         blur: 22,
@@ -650,6 +649,10 @@ pub fn apply_egui_theme(ctx: &egui::Context, p: &Palette) {
         spread: 0,
         color: with_alpha(p.glass_shadow, if p.is_light { 32 } else { 105 }),
     };
+    if p.liquid() {
+        visuals.window_shadow = p.shadow(12, 28);
+        visuals.popup_shadow = p.shadow(7, 18);
+    }
     visuals.extreme_bg_color = p.input_bg;
     visuals.faint_bg_color = p.row_odd;
     visuals.override_text_color = Some(p.text_primary);
@@ -660,36 +663,41 @@ pub fn apply_egui_theme(ctx: &egui::Context, p: &Palette) {
     visuals.widgets.noninteractive.bg_fill = Color32::TRANSPARENT;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.text_primary);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.divider);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(p.style.note_radius);
 
     visuals.widgets.inactive.bg_fill = p.glass_fill;
     visuals.widgets.inactive.weak_bg_fill = p.glass_fill;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, p.glass_border);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, p.text_primary);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(12);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(p.style.control_radius);
 
     visuals.widgets.hovered.bg_fill = p.glass_fill_hover;
     visuals.widgets.hovered.weak_bg_fill = p.glass_fill_hover;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.glass_rim_top);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, p.text_primary);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(12);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(p.style.control_radius);
 
     visuals.widgets.active.bg_fill = p.accent_soft;
     visuals.widgets.active.weak_bg_fill = p.accent_soft;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, p.text_primary);
-    visuals.widgets.active.corner_radius = CornerRadius::same(12);
+    visuals.widgets.active.corner_radius = CornerRadius::same(p.style.control_radius);
 
     visuals.widgets.open.bg_fill = p.glass_fill_hover;
     visuals.widgets.open.weak_bg_fill = p.glass_fill_hover;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0, p.accent);
     visuals.widgets.open.fg_stroke = Stroke::new(1.0, p.text_primary);
-    visuals.widgets.open.corner_radius = CornerRadius::same(12);
+    visuals.widgets.open.corner_radius = CornerRadius::same(p.style.control_radius);
 
+    ctx.set_theme(if p.is_light {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.global_style()).clone();
-    style.animation_time = 0.16;
+    style.animation_time = p.style.hover_time;
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.5);
     style.spacing.window_margin = egui::Margin::same(16);

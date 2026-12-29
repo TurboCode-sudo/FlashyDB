@@ -6,8 +6,8 @@ use eframe::egui::{self, Color32, PaintCallback, Pos2, Rect};
 use eframe::egui_wgpu::{self, Callback, CallbackResources, CallbackTrait, ScreenDescriptor};
 use eframe::wgpu;
 
-/// Byte size of the WGSL `WaterUniforms` struct (18 x `vec4<f32>` = 288 bytes).
-const UNIFORM_SIZE: usize = 18 * 16;
+/// Byte size of the WGSL `WaterUniforms` struct (20 x `vec4<f32>` = 320 bytes).
+const UNIFORM_SIZE: usize = 20 * 16;
 
 /// Parameters describing a single liquid backdrop or 3D water-drop slab draw call.
 #[derive(Clone, Copy)]
@@ -19,6 +19,7 @@ pub struct WaterPanelParams {
     /// `0` = full-viewport liquid wave backdrop, `1` = 3D water drop panel, `2` = modal water slab,
     /// `3` = unified multi-panel liquid water layer (panel 0 = `draw_rect`, panels 1..4 = `other_panels`).
     pub mode: u32,
+    pub optics: crate::style::Optics,
     pub time: f32,
     pub is_light: bool,
     pub bg_base: Color32,
@@ -319,7 +320,12 @@ fn encode_uniforms(p: &WaterPanelParams, ppp: f32, is_srgb_target: bool) -> [u8;
 
     // 12: other_meta
     let other_count = p.other_panel_count.min(4);
-    push_vec4(other_count as f32, 0.0, 0.0, 0.0);
+    push_vec4(
+        other_count as f32,
+        p.optics.specular,
+        u8::from(p.optics.liquid) as f32,
+        0.0,
+    );
 
     // 13..=16: other_rect_0..=3
     let mut radii = [0.0f32; 4];
@@ -330,6 +336,10 @@ fn encode_uniforms(p: &WaterPanelParams, ppp: f32, is_srgb_target: bool) -> [u8;
     }
     // 17: other_radii
     push_vec4(radii[0], radii[1], radii[2], radii[3]);
+
+    let o = p.optics;
+    push_color(o.tint, &mut push_vec4);
+    push_vec4(o.opacity, o.blur, o.elevation, o.shadow);
 
     debug_assert_eq!(off, UNIFORM_SIZE);
     buf
@@ -349,12 +359,14 @@ struct WaterUniforms {
     mesh_b: vec4<f32>,
     mesh_c: vec4<f32>,
     accent: vec4<f32>,
-    other_meta: vec4<f32>,   // other_panel_count, 0, 0, 0
+    other_meta: vec4<f32>,   // other_panel_count, specular, liquid, 0
     other_rect_0: vec4<f32>,
     other_rect_1: vec4<f32>,
     other_rect_2: vec4<f32>,
     other_rect_3: vec4<f32>,
     other_radii: vec4<f32>,
+    tint: vec4<f32>,
+    optics: vec4<f32>,       // opacity, blur radius / viewport height, elevation, shadow
 };
 
 @group(0) @binding(0)
@@ -512,6 +524,13 @@ fn sample_liquid(uv_in: vec2<f32>, t_raw: f32) -> vec3<f32> {
         col = clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
+    if u.other_meta.z > 0.5 {
+        // Curved bands give the frosted lens a recognizable backdrop to bend.
+        let band = smoothstep(0.15, 0.92, rib4) * smoothstep(0.12, 0.8, rib2);
+        let hue = mix(ma, mc, s3);
+        col = mix(col, hue, band * select(0.20, 0.25, is_light));
+        col = mix(col, mb, crest * 0.19);
+    }
     return col;
 }
 
@@ -707,6 +726,10 @@ fn sample_liquid_blurred_dispersion(
     let c2 = sample_liquid(base_uv - vec2<f32>(s.x, 0.0), t);
     let c3 = sample_liquid(base_uv + vec2<f32>(0.0, s.y), t);
     let c4 = sample_liquid(base_uv - vec2<f32>(0.0, s.y), t);
+    // A broad five-tap kernel suffices under the denser tinted material.
+    if u.other_meta.z > 0.5 {
+        return c0 * 0.32 + (c1 + c2 + c3 + c4) * 0.17;
+    }
     let c5 = sample_liquid(base_uv + vec2<f32>(s.x * 0.72, s.y * 0.72), t);
     let c6 = sample_liquid(base_uv + vec2<f32>(-s.x * 0.72, s.y * 0.72), t);
     let c7 = sample_liquid(base_uv + vec2<f32>(s.x * 0.72, -s.y * 0.72), t);
@@ -817,14 +840,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let owner_a = bridge_owner_alpha(p);
 
     // 1. Exact analytical soft drop shadow outside the combined SDF.
-    let sh_offset = select(vec2<f32>(0.0, 5.5), vec2<f32>(0.0, 10.0), is_modal);
+    let sh_offset = vec2<f32>(0.0, u.optics.z);
     let d_sh = scene_sdf(p - sh_offset);
     let sh_spread = select(17.0, 23.0, is_modal);
-    let sh_str = select(
-        select(0.32, 0.13, is_light),
-        select(0.50, 0.24, is_light),
-        is_modal
-    );
+    let sh_str = u.optics.w;
     let sh_fall = exp(-max(d_sh, 0.0) * (3.2 / sh_spread)) * (1.0 - smoothstep(0.0, sh_spread, d_sh));
     let sh_alpha = clamp(sh_fall * sh_str, 0.0, 0.65) * smoothstep(-2.0, 1.5, d) * owner_a;
     let sh_rgb = select(vec3<f32>(0.0, 0.02, 0.06), vec3<f32>(0.06, 0.10, 0.19), is_light);
@@ -837,7 +856,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // 2. Singularity-free 3D domed meniscus normal (SDF gradient + Gaussian cursor/bulge dome).
     let grad = scene_normal_2d(p);
     let depth = max(-d, 0.0);
-    let bevel = select(26.0, 34.0, is_modal);
+    let liquid = u.other_meta.z > 0.5;
+    let bevel = select(select(26.0, 34.0, is_modal), 12.0, liquid);
     let t_depth = clamp(depth / bevel, 0.0, 1.0);
 
     let rim_slope = safe_pow(1.0 - t_depth, 2.05);
@@ -890,75 +910,85 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let refract_amt = 0.009 + 0.032 * rim_band + 0.008 * bs * rim_band;
     let refract_uv = uv - vec2<f32>(n.x / aspect, n.y) * refract_amt;
     let disp = rim_band * (0.0040 + 0.0022 * bs);
-    let blur_r = select(0.0072, 0.0135, is_modal);
+    let blur_r = u.optics.y;
 
     let refracted = sample_liquid_blurred_dispersion(refract_uv, n.xy, disp, blur_r, t, aspect);
 
-    // 4. Crystal-clear translucent water tint (stronger veil in modal mode for crisp legibility).
-    let tint_col = select(
-        mix(u.bg_base.rgb, u.mesh_a.rgb, 0.12),
-        mix(vec3<f32>(0.975, 0.988, 1.0), u.bg_base.rgb, 0.28),
-        is_light
-    );
-    let tint_mix = select(
-        select(0.42, 0.38, is_light),
-        select(0.68, 0.64, is_light),
-        is_modal
-    );
-    var glass_rgb = mix(refracted, tint_col, tint_mix);
+    // Keep direct reflections confined to the bevel, away from text.
+    var glass_rgb = mix(refracted, u.tint.rgb, u.optics.x);
+    if liquid {
+        let light_dir = normalize(vec2<f32>(-0.46, -0.89));
+        let facing = dot(grad, light_dir);
+        let key = max(facing, 0.0);
+        let bounce = max(-facing, 0.0);
+        let lip = 1.0 - smoothstep(0.35, 1.35, abs(depth - 0.85));
+        let glow = exp(-depth * 0.28);
+        let sky = mix(vec3<f32>(1.0), u.accent.rgb, 0.10);
+        let sweep = 0.72 + 0.28 * cos(uv.x * 11.0 + uv.y * 6.0);
+        let glint = lip * (0.18 + 0.82 * key + 0.43 * bounce * bounce) * sweep;
+        let sheen = glow * (0.065 + 0.17 * key + 0.09 * bounce);
+        let wake = (cursor_glint + rip_crest * 0.12) * (0.16 + 0.84 * glow);
+        let bevel_shade = glow * (1.0 - lip) * (0.11 + 0.18 * bounce);
+        glass_rgb *= 1.0 - bevel_shade;
+        glass_rgb = mix(glass_rgb, u.accent.rgb, glow * 0.085);
+        glass_rgb = mix(glass_rgb, sky, clamp(glint * u.other_meta.y + sheen + wake, 0.0, 1.0));
+        let contact = (1.0 - smoothstep(0.0, 1.0, depth)) * select(0.10, 0.25, is_light);
+        glass_rgb *= 1.0 - contact;
+    } else {
+        // Subtle internal sheen along ripple crests & active cursor wake.
+        let rip_col = select(vec3<f32>(0.78, 0.92, 1.0), vec3<f32>(1.0), is_light);
+        glass_rgb = mix(
+            glass_rgb,
+            rip_col,
+            clamp(rip_crest * select(0.18, 0.24, is_light) + cursor_glint * select(0.48, 0.72, is_light), 0.0, 0.32)
+        );
 
-    // Subtle internal sheen along ripple crests & active cursor wake.
-    let rip_col = select(vec3<f32>(0.78, 0.92, 1.0), vec3<f32>(1.0), is_light);
-    glass_rgb = mix(
-        glass_rgb,
-        rip_col,
-        clamp(rip_crest * select(0.18, 0.24, is_light) + cursor_glint * select(0.48, 0.72, is_light), 0.0, 0.32)
-    );
+        // 5. Total Internal Reflection (TIR) subtle rim darkening at the thick curved edge.
+        let tir_band = smoothstep(0.0, 2.2, depth) * (1.0 - smoothstep(2.2, 8.8, depth));
+        let tir_str = select(0.20, 0.09, is_light);
+        let tir_col = select(vec3<f32>(0.01, 0.02, 0.06), vec3<f32>(0.10, 0.18, 0.32), is_light);
+        glass_rgb = mix(glass_rgb, tir_col, tir_band * tir_str);
 
-    // 5. Total Internal Reflection (TIR) subtle rim darkening at the thick curved edge.
-    let tir_band = smoothstep(0.0, 2.2, depth) * (1.0 - smoothstep(2.2, 8.8, depth));
-    let tir_str = select(0.20, 0.09, is_light);
-    let tir_col = select(vec3<f32>(0.01, 0.02, 0.06), vec3<f32>(0.10, 0.18, 0.32), is_light);
-    glass_rgb = mix(glass_rgb, tir_col, tir_band * tir_str);
+        // 6. Softened Fresnel sky-light reflection tracing the exact SDF + fused bridge perimeter.
+        let fresnel = safe_pow(1.0 - clamp(n.z, 0.0, 1.0), 2.8);
+        let fresnel_col = select(vec3<f32>(0.84, 0.93, 1.0), vec3<f32>(1.0), is_light);
+        let fresnel_amt = select(0.24, 0.40, is_light);
+        glass_rgb = mix(glass_rgb, fresnel_col, clamp(fresnel * fresnel_amt, 0.0, 0.50));
 
-    // 6. Softened Fresnel sky-light reflection tracing the exact SDF + fused bridge perimeter.
-    let fresnel = safe_pow(1.0 - clamp(n.z, 0.0, 1.0), 2.8);
-    let fresnel_col = select(vec3<f32>(0.84, 0.93, 1.0), vec3<f32>(1.0), is_light);
-    let fresnel_amt = select(0.24, 0.40, is_light);
-    glass_rgb = mix(glass_rgb, fresnel_col, clamp(fresnel * fresnel_amt, 0.0, 0.50));
+        // 7. Softened Blinn-Phong glossy specular glints (upper-left key light + secondary lower-right rim).
+        let view_dir = vec3<f32>(0.0, 0.0, 1.0);
+        let l1 = normalize(vec3<f32>(-0.45, -0.65, 0.85));
+        let h1 = normalize(l1 + view_dir);
+        let spec_sharp = safe_pow(dot(n, h1), 46.0);
+        let spec_broad = safe_pow(dot(n, h1), 10.0);
 
-    // 7. Softened Blinn-Phong glossy specular glints (upper-left key light + secondary lower-right rim).
-    let view_dir = vec3<f32>(0.0, 0.0, 1.0);
-    let l1 = normalize(vec3<f32>(-0.45, -0.65, 0.85));
-    let h1 = normalize(l1 + view_dir);
-    let spec_sharp = safe_pow(dot(n, h1), 46.0);
-    let spec_broad = safe_pow(dot(n, h1), 10.0);
+        let l2 = normalize(vec3<f32>(0.55, 0.65, 0.52));
+        let h2 = normalize(l2 + view_dir);
+        let spec_rim2 = safe_pow(dot(n, h2), 26.0);
 
-    let l2 = normalize(vec3<f32>(0.55, 0.65, 0.52));
-    let h2 = normalize(l2 + view_dir);
-    let spec_rim2 = safe_pow(dot(n, h2), 26.0);
+        let spec_str = select(0.28, 0.48, is_light);
+        let broad_str = select(0.05, 0.095, is_light);
+        glass_rgb = glass_rgb + vec3<f32>(1.0) * (spec_sharp * spec_str + spec_broad * broad_str);
 
-    let spec_str = select(0.28, 0.48, is_light);
-    let broad_str = select(0.05, 0.095, is_light);
-    glass_rgb = glass_rgb + vec3<f32>(1.0) * (spec_sharp * spec_str + spec_broad * broad_str);
+        // Focused opposite-side caustic glow hugging the inner bottom-right curve.
+        let br_bias = max(dot(grad, normalize(vec2<f32>(0.55, 0.83))), 0.0);
+        let br_band = smoothstep(0.0, 2.5, depth) * (1.0 - smoothstep(2.5, 22.0, depth));
+        let caustic_col = mix(vec3<f32>(1.0), u.accent.rgb, 0.32);
+        let caustic_str = select(0.14, 0.20, is_light);
+        glass_rgb = glass_rgb + caustic_col * (br_band * br_bias * caustic_str + spec_rim2 * select(0.08, 0.12, is_light));
 
-    // Focused opposite-side caustic glow hugging the inner bottom-right curve.
-    let br_bias = max(dot(grad, normalize(vec2<f32>(0.55, 0.83))), 0.0);
-    let br_band = smoothstep(0.0, 2.5, depth) * (1.0 - smoothstep(2.5, 22.0, depth));
-    let caustic_col = mix(vec3<f32>(1.0), u.accent.rgb, 0.32);
-    let caustic_str = select(0.14, 0.20, is_light);
-    glass_rgb = glass_rgb + caustic_col * (br_band * br_bias * caustic_str + spec_rim2 * select(0.08, 0.12, is_light));
+        // Upper-left crisp meniscus highlight kissing the outer rounded curve (~30% softer).
+        let tl_bias = max(dot(grad, normalize(vec2<f32>(-0.52, -0.85))), 0.0);
+        let edge_hair = smoothstep(-2.4, -0.7, d) * (1.0 - smoothstep(-0.7, 0.6, d));
+        let top_glint = edge_hair * (0.28 + 0.72 * tl_bias);
+        glass_rgb = mix(glass_rgb, vec3<f32>(1.0), top_glint * select(0.20, 0.48, is_light));
 
-    // Upper-left crisp meniscus highlight kissing the outer rounded curve (~30% softer).
-    let tl_bias = max(dot(grad, normalize(vec2<f32>(-0.52, -0.85))), 0.0);
-    let edge_hair = smoothstep(-2.4, -0.7, d) * (1.0 - smoothstep(-0.7, 0.6, d));
-    let top_glint = edge_hair * (0.28 + 0.72 * tl_bias);
-    glass_rgb = mix(glass_rgb, vec3<f32>(1.0), top_glint * select(0.20, 0.48, is_light));
+        // Subtle hairline outer meniscus definition so edges stay razor-clean on every backdrop.
+        let outer_def = smoothstep(-1.1, -0.1, d) * (1.0 - smoothstep(-0.1, 0.75, d));
+        let def_col = select(vec3<f32>(0.76, 0.85, 0.98), vec3<f32>(0.16, 0.24, 0.38), is_light);
+        glass_rgb = mix(glass_rgb, def_col, outer_def * select(0.18, 0.13, is_light));
 
-    // Subtle hairline outer meniscus definition so edges stay razor-clean on every backdrop.
-    let outer_def = smoothstep(-1.1, -0.1, d) * (1.0 - smoothstep(-0.1, 0.75, d));
-    let def_col = select(vec3<f32>(0.76, 0.85, 0.98), vec3<f32>(0.16, 0.24, 0.38), is_light);
-    glass_rgb = mix(glass_rgb, def_col, outer_def * select(0.18, 0.13, is_light));
+    }
 
     // Composite glass slab premultiplied OVER analytical soft shadow.
     let g_col = clamp(glass_rgb, vec3<f32>(0.0), vec3<f32>(1.0));

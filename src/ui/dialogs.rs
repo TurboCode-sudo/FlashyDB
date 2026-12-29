@@ -4,7 +4,9 @@ use eframe::egui::{
 };
 
 use crate::app::FlashyApp;
-use crate::glass::{glass_chip, paint_accent_glow, show_glass_box};
+use crate::glass::{
+    ButtonFace, glass_chip, lerp_color, liquid_button, paint_accent_glow, show_glass_box,
+};
 use crate::icons::Icon;
 use crate::model::{DbEngine, SslMode};
 use crate::sql_utils::highlight_sql;
@@ -14,23 +16,6 @@ use crate::theme::{Palette, contrast_text, with_alpha};
 fn ease_out_cubic(t: f32) -> f32 {
     let u = 1.0 - t.clamp(0.0, 1.0);
     1.0 - u * u * u
-}
-
-#[inline]
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t).round() as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t).round() as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t).round() as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t).round() as u8,
-    )
-}
-
-#[inline]
-fn scale_alpha(c: Color32, factor: f32) -> Color32 {
-    with_alpha(c, ((c.a() as f32) * factor.clamp(0.0, 1.0)).round() as u8)
 }
 
 #[inline]
@@ -90,6 +75,15 @@ fn modal_pill_button(
     p: &Palette,
 ) -> egui::Response {
     let font = FontId::proportional(12.5);
+    if p.liquid() {
+        let face = match tone {
+            PillTone::Accent => ButtonFace::Primary(p.accent),
+            PillTone::Success => ButtonFace::Primary(p.success),
+            PillTone::Danger => ButtonFace::Tinted(p.danger),
+            PillTone::Neutral => ButtonFace::Neutral,
+        };
+        return liquid_button(ui, p, text, font, vec2(14.0, 6.5), face);
+    }
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font, p.text_primary);
@@ -183,7 +177,7 @@ fn modal_scrim(ctx: &egui::Context, id_salt: &str, color: Color32, eased: f32) {
         .show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.painter()
-                .rect_filled(screen, 0.0, scale_alpha(color, eased));
+                .rect_filled(screen, 0.0, color.gamma_multiply(eased));
         });
 }
 
@@ -199,7 +193,7 @@ pub fn show_connection_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
     }
     let eased = ease_out_cubic(t);
     let slide_y = 14.0 * (1.0 - eased);
-    let p = app.theme.palette();
+    let p = app.palette;
 
     modal_scrim(ctx, "conn_dialog_scrim", p.modal_scrim, eased);
 
@@ -214,7 +208,7 @@ pub fn show_connection_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
         .interactable(is_open)
         .show(ctx, |ui| {
             ui.multiply_opacity(eased);
-            show_glass_box(ui, 20, Margin::same(20), &p, true, |ui| {
+            show_glass_box(ui, Margin::same(20), &p, true, |ui| {
                 ui.set_min_width(440.0);
 
                 // Modal header
@@ -458,7 +452,7 @@ pub fn show_preview_sql_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
     }
     let eased = ease_out_cubic(t);
     let slide_y = 14.0 * (1.0 - eased);
-    let p = app.theme.palette();
+    let p = app.palette;
 
     modal_scrim(ctx, "preview_sql_scrim", p.modal_scrim, eased);
 
@@ -473,7 +467,7 @@ pub fn show_preview_sql_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
         .interactable(is_open)
         .show(ctx, |ui| {
             ui.multiply_opacity(eased);
-            show_glass_box(ui, 20, Margin::same(20), &p, true, |ui| {
+            show_glass_box(ui, Margin::same(20), &p, true, |ui| {
                 ui.set_min_width(540.0);
                 ui.horizontal(|ui| {
                     icon_badge(ui, &mut app.icons, Icon::Code, p.info, &p);
@@ -498,7 +492,7 @@ pub fn show_preview_sql_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
                 egui::Frame::NONE
                     .fill(p.input_bg)
                     .stroke(Stroke::new(1.0, p.glass_border))
-                    .corner_radius(CornerRadius::same(12))
+                    .corner_radius(CornerRadius::same(p.style.control_radius))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ScrollArea::both().max_height(260.0).show(ui, |ui| {
@@ -534,7 +528,7 @@ pub fn show_preview_sql_dialog(app: &mut FlashyApp, ctx: &egui::Context) {
 }
 
 pub fn show_vault_dialogs(app: &mut FlashyApp, ctx: &egui::Context) {
-    let p = app.theme.palette();
+    let p = app.palette;
 
     // Unlock modal when vault requires master password at startup
     let is_locked = app.vault.is_locked();
@@ -559,7 +553,7 @@ pub fn show_vault_dialogs(app: &mut FlashyApp, ctx: &egui::Context) {
             .interactable(is_locked)
             .show(ctx, |ui| {
                 ui.multiply_opacity(eased);
-                show_glass_box(ui, 20, Margin::same(24), &p, true, |ui| {
+                show_glass_box(ui, Margin::same(24), &p, true, |ui| {
                     ui.set_min_width(340.0);
                     ui.vertical_centered(|ui| {
                         let (hr, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
@@ -656,7 +650,7 @@ pub fn show_vault_dialogs(app: &mut FlashyApp, ctx: &egui::Context) {
         .interactable(settings_open)
         .show(ctx, |ui| {
             ui.multiply_opacity(eased);
-            show_glass_box(ui, 20, Margin::same(22), &p, true, |ui| {
+            show_glass_box(ui, Margin::same(22), &p, true, |ui| {
                 ui.set_min_width(386.0);
                 ui.horizontal(|ui| {
                     let is_pw = app.vault.has_master_password();
@@ -792,7 +786,7 @@ fn icon_badge(
     p: &Palette,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-    let cr = CornerRadius::same(10);
+    let cr = CornerRadius::same(p.style.note_radius);
     ui.painter()
         .rect_filled(rect, cr, with_alpha(color, if p.is_light { 24 } else { 32 }));
     ui.painter().rect_stroke(
@@ -817,7 +811,7 @@ fn warning_banner(
     egui::Frame::NONE
         .fill(with_alpha(color, if p.is_light { 22 } else { 28 }))
         .stroke(Stroke::new(0.9, with_alpha(color, if p.is_light { 80 } else { 90 })))
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(p.style.note_radius))
         .inner_margin(Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {

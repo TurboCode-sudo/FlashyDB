@@ -41,6 +41,7 @@ pub fn paint_ambient_backdrop_rounded(
         corner_radius: corner_radius as f32,
         time,
         mode: 0,
+        optics: p.optics(false),
         is_light: p.is_light,
         bg_base: p.bg_base,
         mesh_a: p.mesh_a,
@@ -107,12 +108,12 @@ fn nearest_edge_point_and_normal(pos: Pos2, rect: Rect, r: f32) -> (Pos2, Vec2) 
 /// - Modal panels emit their own elevated `mode: 2` shader callback above everything.
 pub fn show_glass_box<R>(
     ui: &mut egui::Ui,
-    radius: u8,
     margin: egui::Margin,
     p: &Palette,
     modal: bool,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    let radius = p.style.panel_radius;
     let bg_idx = if modal {
         Some(ui.painter().add(egui::Shape::Noop))
     } else {
@@ -220,6 +221,7 @@ pub fn show_glass_box<R>(
                 corner_radius: radius as f32,
                 time,
                 mode: 2,
+                optics: p.optics(true),
                 is_light: p.is_light,
                 bg_base: p.bg_base,
                 mesh_a: p.mesh_a,
@@ -236,7 +238,10 @@ pub fn show_glass_box<R>(
                 other_panels: [(Rect::NOTHING, 0.0); 4],
                 other_panel_count: 0,
             });
-            ui.painter().set(idx, cb);
+            // The window clips its contents to the panel, but its shadow extends past it.
+            let mut painter = ui.painter().clone();
+            painter.set_clip_rect(panel_rect);
+            painter.set(idx, cb);
         }
     }
 
@@ -271,7 +276,13 @@ pub fn glass_chip(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette) {
     let size = galley.size() + pad * 2.0;
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let cr = CornerRadius::same(99);
-    let fill_alpha = if p.is_light { 30 } else { 38 };
+    let fill_alpha = if p.liquid() {
+        20
+    } else if p.is_light {
+        30
+    } else {
+        38
+    };
     let border_alpha = if p.is_light { 86 } else { 92 };
     let inner_rim_alpha = if p.is_light { 96 } else { 30 };
     ui.painter().rect_filled(rect, cr, with_alpha(color, fill_alpha));
@@ -295,12 +306,32 @@ pub fn glass_chip(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette) {
 
 /// Primary glossy accent pill button (12px rounded corners, smooth animated hover glow & press feedback).
 pub fn accent_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
+    if p.liquid() {
+        return liquid_button(
+            ui,
+            p,
+            text,
+            egui::FontId::proportional(13.0),
+            vec2(15.0, 6.5),
+            ButtonFace::Primary(p.accent),
+        );
+    }
     glossy_pill_button(ui, text, p.accent, "accent_btn")
 }
 
 /// Antagonistic/destructive glossy pill button (12px rounded corners, using `p.danger`).
 #[allow(dead_code)]
 pub fn danger_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
+    if p.liquid() {
+        return liquid_button(
+            ui,
+            p,
+            text,
+            egui::FontId::proportional(13.0),
+            vec2(15.0, 6.5),
+            ButtonFace::Primary(p.danger),
+        );
+    }
     glossy_pill_button(ui, text, p.danger, "danger_btn")
 }
 
@@ -314,6 +345,7 @@ pub fn glass_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Respons
     let pad = Vec2::new(14.0, 6.5);
     let size = galley.size() + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), text));
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     const RADIUS: u8 = 12;
     let cr = CornerRadius::same(RADIUS);
@@ -376,6 +408,7 @@ fn glossy_pill_button(
     let pad = Vec2::new(15.0, 6.5);
     let size = galley.size() + pad * 2.0;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), text));
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     const RADIUS: u8 = 12;
     let cr = CornerRadius::same(RADIUS);
@@ -427,16 +460,146 @@ fn glossy_pill_button(
     resp
 }
 
-fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
-    (a as f32 + (b as f32 - a as f32) * t.clamp(0.0, 1.0)).round() as u8
+pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    a.lerp_to_gamma(b, t.clamp(0.0, 1.0))
 }
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    Color32::from_rgba_unmultiplied(
-        lerp_u8(a.r(), b.r(), t),
-        lerp_u8(a.g(), b.g(), t),
-        lerp_u8(a.b(), b.b(), t),
-        lerp_u8(a.a(), b.a(), t),
-    )
+pub fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
+    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
+        return;
+    }
+    let inner = rect.shrink(1.0);
+    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
+    let cr = CornerRadius {
+        nw: r.saturating_sub(1),
+        ne: r.saturating_sub(1),
+        sw: 3,
+        se: 3,
+    };
+    painter.rect_filled(
+        top_rect,
+        cr,
+        Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+    );
+}
+
+pub enum ButtonFace {
+    Neutral,
+    Tinted(Color32),
+    Primary(Color32),
+    Segment(bool),
+}
+
+/// Shared by the custom controls. Animate only the paint, keeping hit boxes stable.
+pub fn liquid_button(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    label: &str,
+    font: egui::FontId,
+    pad: Vec2,
+    face: ButtonFace,
+) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, p.text_primary);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click());
+    response.widget_info(|| match face {
+        ButtonFace::Segment(active) => {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, response.enabled(), active, label)
+        }
+        _ => egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label),
+    });
+    let rect = liquid_surface(ui, p, &response, rect, &face);
+    let fg = match face {
+        ButtonFace::Primary(color) => contrast_text(color),
+        ButtonFace::Tinted(color) => color,
+        ButtonFace::Segment(false) => p.text_secondary,
+        _ => p.text_primary,
+    };
+    ui.painter()
+        .galley_with_override_text_color(rect.center() - galley.size() * 0.5, galley, fg);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+pub fn liquid_surface(
+    ui: &egui::Ui,
+    p: &Palette,
+    response: &egui::Response,
+    rect: Rect,
+    face: &ButtonFace,
+) -> Rect {
+    let ctx = ui.ctx();
+    let hover = ctx.animate_bool_with_time(
+        response.id.with("light"),
+        response.hovered() || response.has_focus(),
+        p.style.hover_time,
+    );
+    let press = ctx.animate_bool_with_time(
+        response.id.with("pressure"),
+        response.is_pointer_button_down_on(),
+        crate::style::StyleTokens::PRESS_TIME,
+    );
+    let rect = rect.shrink(press * 0.65).translate(vec2(0.0, press * 0.7));
+    let radius = p
+        .style
+        .control_radius
+        .min((rect.height() / 2.0).round() as u8)
+        .max(1);
+    let painter = ui.painter();
+    let mut strength = 1.0;
+    let fill = match *face {
+        ButtonFace::Neutral => p
+            .glass_fill
+            .lerp_to_gamma(p.glass_fill_hover, hover)
+            .lerp_to_gamma(p.accent_soft, press),
+        ButtonFace::Tinted(color) => with_alpha(color, (19.0 + 13.0 * hover + 8.0 * press) as u8),
+        ButtonFace::Primary(color) => color,
+        ButtonFace::Segment(active) => {
+            let t = ctx.animate_bool(response.id.with("selected"), active);
+            strength = t.max(hover * 0.65);
+            p.glass_fill_hover
+                .lerp_to_gamma(p.accent_soft, t)
+                .gamma_multiply(strength)
+        }
+    };
+    if strength < 0.01 {
+        return rect;
+    }
+    let mut shadow = p.shadow(2, 6);
+    shadow.color = shadow
+        .color
+        .gamma_multiply(strength * (0.46 + 0.24 * hover) * (1.0 - press));
+    painter.add(shadow.as_shape(rect, radius));
+    painter.rect_filled(rect, radius, fill);
+    let edge = p
+        .glass_border
+        .lerp_to_gamma(with_alpha(p.accent, 160), hover);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0, edge.gamma_multiply(strength)),
+        StrokeKind::Inside,
+    );
+    let inset = rect.shrink(1.0);
+    let inner = p.glass_rim_inner.gamma_multiply(strength);
+    painter.rect_stroke(
+        inset,
+        radius - 1,
+        Stroke::new(1.0, inner),
+        StrokeKind::Inside,
+    );
+    let top = Rect::from_min_max(
+        rect.min,
+        pos2(rect.right(), rect.top() + rect.height() * 0.32),
+    );
+    let glint = p
+        .glass_rim_top
+        .gamma_multiply(strength * (0.72 + 0.24 * hover - 0.36 * press));
+    painter.with_clip_rect(top).rect_stroke(
+        inset,
+        radius - 1,
+        Stroke::new(1.0, glint),
+        StrokeKind::Inside,
+    );
+    rect
 }

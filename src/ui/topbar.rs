@@ -4,8 +4,12 @@ use eframe::egui::{
 };
 
 use crate::app::FlashyApp;
-use crate::glass::{accent_button, paint_accent_glow, show_glass_box};
+use crate::glass::{
+    ButtonFace, accent_button, lerp_color, liquid_button, liquid_surface, paint_accent_glow,
+    show_glass_box,
+};
 use crate::icons::Icon;
+use crate::style::StyleId;
 use crate::theme::{Palette, ThemeId, contrast_text, with_alpha};
 
 #[inline]
@@ -17,23 +21,6 @@ fn ease_out_cubic(t: f32) -> f32 {
 #[inline]
 fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t.clamp(0.0, 1.0)
-}
-
-#[inline]
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t).round() as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t).round() as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t).round() as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t).round() as u8,
-    )
-}
-
-#[inline]
-fn scale_alpha(c: Color32, factor: f32) -> Color32 {
-    with_alpha(c, ((c.a() as f32) * factor.clamp(0.0, 1.0)).round() as u8)
 }
 
 fn traffic_light_controls(ui: &mut egui::Ui) {
@@ -56,6 +43,12 @@ fn traffic_light_controls(ui: &mut egui::Ui) {
         dot_rects[i] = r;
         let id = ui.scope_id().with(("traffic_light", i));
         let resp = ui.interact(r.expand(2.5), id, Sense::click());
+        let label = [
+            if maximized { "Restore" } else { "Maximize" },
+            "Minimize",
+            "Close",
+        ][i];
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         responses[i] = Some(resp);
     }
 
@@ -196,11 +189,14 @@ fn paint_pill_gloss(painter: &egui::Painter, rect: Rect, is_light: bool, boost: 
     painter.rect_filled(bot_rect, bot_cr, Color32::from_rgba_unmultiplied(0, 0, 0, bot_alpha));
 }
 
-fn new_query_button(ui: &mut egui::Ui, p: &Palette) -> egui::Response {
+fn toolbar_button(ui: &mut egui::Ui, label: &str, p: &Palette) -> egui::Response {
     let font = FontId::proportional(12.5);
+    if p.liquid() {
+        return liquid_button(ui, p, label, font, vec2(13.0, 6.5), ButtonFace::Neutral);
+    }
     let galley = ui
         .painter()
-        .layout_no_wrap("New Query".to_owned(), font, p.text_primary);
+        .layout_no_wrap(label.to_owned(), font, p.text_primary);
     let pad_x = 13.0;
     let pad_y = 6.5;
     let width = galley.size().x + pad_x * 2.0;
@@ -209,7 +205,8 @@ fn new_query_button(ui: &mut egui::Ui, p: &Palette) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
 
-    let id = egui::Id::unique("topbar_new_query_btn");
+    let id = resp.id;
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let hover_t = ui
         .ctx()
         .animate_value_with_time(id.with("hover"), if resp.hovered() { 1.0 } else { 0.0 }, 0.16);
@@ -253,7 +250,7 @@ fn new_query_button(ui: &mut egui::Ui, p: &Palette) -> egui::Response {
     resp
 }
 
-fn styles_trigger_button(
+fn themes_trigger_button(
     ui: &mut egui::Ui,
     icons: &mut crate::icons::IconCache,
     p: &Palette,
@@ -262,7 +259,7 @@ fn styles_trigger_button(
     let label_font = FontId::proportional(12.5);
     let galley = ui
         .painter()
-        .layout_no_wrap("Styles".to_owned(), label_font, p.text_primary);
+        .layout_no_wrap("Themes".to_owned(), label_font, p.text_primary);
     let icon_size = 14.5;
     let dot_d = 7.0;
     let pad_x = 12.0;
@@ -274,41 +271,52 @@ fn styles_trigger_button(
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let resp = resp
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Browse Liquid Glass styles");
+        .on_hover_text("Browse color themes");
 
-    let id = egui::Id::unique("topbar_styles_trigger");
+    let id = egui::Id::unique("topbar_themes_trigger");
     let open_t = ui.ctx().animate_bool(id.with("open"), is_open);
     let hover_t = ui
         .ctx()
         .animate_value_with_time(id.with("hover"), if resp.hovered() { 1.0 } else { 0.0 }, 0.16);
-    let press_t = ui.ctx().animate_value_with_time(
-        id.with("press"),
-        if resp.is_pointer_button_down_on() {
-            1.0
-        } else {
-            0.0
-        },
-        0.09,
-    );
-
-    let draw_rect = rect.translate(vec2(0.0, 0.7 * press_t));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Themes"));
     let painter = ui.painter();
-    let cr = CornerRadius::same(12);
+    let draw_rect = if p.liquid() {
+        liquid_surface(ui, p, &resp, rect, &ButtonFace::Neutral)
+    } else {
+        let press_t = ui.ctx().animate_value_with_time(
+            id.with("press"),
+            if resp.is_pointer_button_down_on() {
+                1.0
+            } else {
+                0.0
+            },
+            0.09,
+        );
 
-    let glow_strength = (open_t * 0.44).max(hover_t * 0.24);
-    if glow_strength > 0.01 {
-        paint_accent_glow(painter, draw_rect, 12, p.accent, glow_strength);
-    }
+        let draw_rect = rect.translate(vec2(0.0, 0.7 * press_t));
+        let cr = CornerRadius::same(12);
 
-    let hover_fill = lerp_color(p.glass_fill, p.glass_fill_hover, hover_t);
-    let base_fill = lerp_color(hover_fill, p.accent_soft, open_t);
-    let fill = lerp_color(base_fill, with_alpha(p.glass_fill_hover, 235), press_t * 0.45);
-    let hover_border = lerp_color(p.glass_border, with_alpha(p.accent, 98), hover_t);
-    let border = lerp_color(hover_border, with_alpha(p.accent, 148), open_t);
+        let glow_strength = (open_t * 0.44).max(hover_t * 0.24);
+        if glow_strength > 0.01 {
+            paint_accent_glow(painter, draw_rect, 12, p.accent, glow_strength);
+        }
 
-    painter.rect_filled(draw_rect, cr, fill);
-    paint_pill_gloss(painter, draw_rect, p.is_light, hover_t.max(open_t));
-    painter.rect_stroke(draw_rect, cr, Stroke::new(1.0, border), StrokeKind::Inside);
+        let hover_fill = lerp_color(p.glass_fill, p.glass_fill_hover, hover_t);
+        let base_fill = lerp_color(hover_fill, p.accent_soft, open_t);
+        let fill = lerp_color(
+            base_fill,
+            with_alpha(p.glass_fill_hover, 235),
+            press_t * 0.45,
+        );
+        let hover_border = lerp_color(p.glass_border, with_alpha(p.accent, 98), hover_t);
+        let border = lerp_color(hover_border, with_alpha(p.accent, 148), open_t);
+
+        painter.rect_filled(draw_rect, cr, fill);
+        paint_pill_gloss(painter, draw_rect, p.is_light, hover_t.max(open_t));
+        painter.rect_stroke(draw_rect, cr, Stroke::new(1.0, border), StrokeKind::Inside);
+
+        draw_rect
+    };
 
     let mut x = draw_rect.left() + pad_x;
     let cy = draw_rect.center().y;
@@ -363,6 +371,12 @@ fn paint_theme_preview_card(
     let hovered = resp.hovered();
     let pressed = resp.is_pointer_button_down_on();
 
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, true, is_active, theme.name())
+    });
+    if resp.gained_focus() {
+        resp.scroll_to_me(None);
+    }
     let card_id = egui::Id::unique(("theme_preview_card", theme.name()));
     let hover_t = ui
         .ctx()
@@ -386,7 +400,7 @@ fn paint_theme_preview_card(
     // Smooth lift on hover and gentle press feedback.
     let lift = -2.0 * ease_out_cubic(hover_t) + 2.2 * press_t;
     let card_rect = rect.translate(vec2(0.0, lift));
-    let cr = CornerRadius::same(12);
+    let cr = CornerRadius::same(active_palette.style.control_radius);
     let painter = ui.painter();
 
     let glow = (active_t * (0.50 + 0.14 * pulse)).max(hover_t * 0.30);
@@ -395,12 +409,7 @@ fn paint_theme_preview_card(
     }
 
     // Card surface backing.
-    let rest_bg = Color32::from_rgba_unmultiplied(
-        if active_palette.is_light { 255 } else { 24 },
-        if active_palette.is_light { 255 } else { 28 },
-        if active_palette.is_light { 255 } else { 36 },
-        if active_palette.is_light { 150 } else { 115 },
-    );
+    let rest_bg = active_palette.glass_fill;
     let active_bg = with_alpha(tp.accent, if active_palette.is_light { 26 } else { 32 });
     let hover_bg = lerp_color(rest_bg, active_palette.glass_fill_hover, hover_t);
     let card_bg = lerp_color(hover_bg, active_bg, active_t);
@@ -572,8 +581,12 @@ fn paint_theme_preview_card(
     if active_t > 0.01 {
         let dot_c = pos2(name_x + 3.0, strip_cy);
         let halo_r = 3.8 + 1.2 * pulse;
-        painter.circle_filled(dot_c, halo_r * active_t, scale_alpha(with_alpha(tp.accent, 68), active_t));
-        painter.circle_filled(dot_c, 2.6 * active_t, scale_alpha(tp.accent, active_t));
+        painter.circle_filled(
+            dot_c,
+            halo_r * active_t,
+            with_alpha(tp.accent, 68).gamma_multiply(active_t),
+        );
+        painter.circle_filled(dot_c, 2.6 * active_t, tp.accent.gamma_multiply(active_t));
         name_x += 10.0 * active_t;
     }
 
@@ -622,7 +635,7 @@ fn paint_theme_preview_card(
     resp
 }
 
-fn show_styles_popover(
+fn show_themes_popover(
     app: &mut FlashyApp,
     ctx: &egui::Context,
     p: &Palette,
@@ -631,8 +644,8 @@ fn show_styles_popover(
     was_open_before_click: bool,
     popover_t: f32,
 ) {
-    let open_id = egui::Id::unique("flashydb_styles_popover_open");
-    let popover_id = egui::Id::unique("flashydb_styles_popover");
+    let open_id = egui::Id::unique("flashydb_themes_popover_open");
+    let popover_id = egui::Id::unique("flashydb_themes_popover");
 
     let cols = 3usize;
     let card_w = 158.0;
@@ -662,7 +675,7 @@ fn show_styles_popover(
         .interactable(is_open)
         .show(ctx, |ui| {
             ui.multiply_opacity(eased);
-            show_glass_box(ui, 20, Margin::same(16), p, true, |ui| {
+            show_glass_box(ui, Margin::same(16), p, true, |ui| {
                 ui.set_width(content_w);
 
                 // Popover header
@@ -670,7 +683,7 @@ fn show_styles_popover(
                     app.icons.show(ui, Icon::Palette, 15.5, p.accent);
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Styles")
+                        RichText::new("Themes")
                             .size(14.0)
                             .strong()
                             .color(p.text_primary),
@@ -713,7 +726,7 @@ fn show_styles_popover(
 
                 // Dynamic 3-column grid of live visual preview cards.
                 ScrollArea::vertical()
-                    .id_salt("styles_preview_grid")
+                    .id_salt("themes_preview_grid")
                     .max_height(max_scroll_h)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
@@ -774,7 +787,7 @@ fn show_styles_popover(
                             for row in list.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     for &t in row {
-                                        let is_active = app.theme == t;
+                                        let is_active = app.session.theme == t;
                                         if paint_theme_preview_card(
                                             ui,
                                             t,
@@ -784,7 +797,6 @@ fn show_styles_popover(
                                         )
                                         .clicked()
                                         {
-                                            app.theme = t;
                                             app.session.theme = t;
                                             app.save_session_quiet();
                                         }
@@ -816,14 +828,14 @@ fn show_styles_popover(
 }
 
 pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
-    let p = app.theme.palette();
-    let open_id = egui::Id::unique("flashydb_styles_popover_open");
+    let p = app.palette;
+    let open_id = egui::Id::unique("flashydb_themes_popover_open");
     let rect_id = egui::Id::unique("flashydb_topbar_rect");
     let was_open = ui.ctx().data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
     let mut is_open = was_open;
-    let mut styles_trigger_rect = Rect::NOTHING;
+    let mut themes_trigger_rect = Rect::NOTHING;
 
-    let glass_resp = show_glass_box(ui, 20, Margin::symmetric(16, 9), &p, false, |ui| {
+    let glass_resp = show_glass_box(ui, Margin::symmetric(16, 9), &p, false, |ui| {
         ui.set_width(ui.available_width());
 
         // Register frameless window drag & double-click maximize behind all buttons
@@ -835,7 +847,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
         let drag_resp = ui.interact(
             drag_rect,
             egui::Id::unique("topbar_window_drag"),
-            Sense::click_and_drag(),
+            Sense::CLICK | Sense::DRAG,
         );
         if drag_resp.drag_started_by(PointerButton::Primary) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -865,7 +877,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                 app.open_new_connection_dialog();
             }
 
-            if new_query_button(ui, &p).clicked() {
+            if toolbar_button(ui, "New Query", &p).clicked() {
                 app.new_sql_tab(None, String::new());
             }
 
@@ -891,15 +903,21 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                         pos2(ui.cursor().right() - pill_size, cy - pill_size * 0.5),
                         Vec2::splat(pill_size),
                     );
-                    paint_accent_glow(ui.painter(), preview, 8, p.accent, 0.36 * console_t);
+                    paint_accent_glow(
+                        ui.painter(),
+                        preview,
+                        p.style.tab_radius,
+                        p.accent,
+                        0.36 * console_t,
+                    );
                     ui.painter().rect_filled(
                         preview,
-                        CornerRadius::same(8),
-                        scale_alpha(p.accent_soft, console_t),
+                        CornerRadius::same(p.style.tab_radius),
+                        p.accent_soft.gamma_multiply(console_t),
                     );
                     ui.painter().rect_stroke(
                         preview,
-                        CornerRadius::same(8),
+                        CornerRadius::same(p.style.tab_radius),
                         Stroke::new(
                             1.0,
                             with_alpha(p.accent, (112.0 * console_t).round() as u8),
@@ -954,9 +972,33 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                 toolbar_divider(ui, &p);
                 ui.add_space(4.0);
 
-                // Visual Styles / Theme Preview Picker pill
-                let resp = styles_trigger_button(ui, &mut app.icons, &p, is_open);
-                styles_trigger_rect = resp.rect;
+                let styles = toolbar_button(ui, "Styles", &p);
+                egui::Popup::menu(&styles)
+                    .gap(8.0)
+                    .accessible_name("Styles")
+                    .frame(egui::Frame::NONE)
+                    .show(|ui| {
+                        show_glass_box(ui, Margin::same(14), &p, true, |ui| {
+                            ui.set_width(164.0);
+                            for (style, name) in [
+                                (StyleId::Standard, "Standard"),
+                                (StyleId::LiquidGlass, "Liquid Glass"),
+                            ] {
+                                let choice = ui.radio_value(&mut app.session.style, style, name);
+                                if choice.changed() {
+                                    app.save_session_quiet();
+                                }
+                                if choice.clicked() {
+                                    styles.request_focus();
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+
+                // Theme preview grid
+                let resp = themes_trigger_button(ui, &mut app.icons, &p, is_open);
+                themes_trigger_rect = resp.rect;
                 if resp.clicked() {
                     is_open = !is_open;
                     ui.ctx().data_mut(|d| d.insert_temp(open_id, is_open));
@@ -969,17 +1011,16 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
         .data_mut(|d| d.insert_temp(rect_id, glass_resp.response.rect));
 
     let popover_t = ui.ctx().animate_value_with_time(
-        egui::Id::unique("flashydb_styles_popover_anim"),
+        egui::Id::unique("flashydb_themes_popover_anim"),
         if is_open { 1.0 } else { 0.0 },
         0.20,
     );
     if is_open || popover_t > 0.01 {
-        let p = app.theme.palette();
-        show_styles_popover(
+        show_themes_popover(
             app,
             ui.ctx(),
             &p,
-            styles_trigger_rect,
+            themes_trigger_rect,
             is_open,
             was_open,
             popover_t,

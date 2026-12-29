@@ -4,7 +4,9 @@ use eframe::egui::{
 };
 use uuid::Uuid;
 
-use crate::glass::{accent_button, glass_chip};
+use crate::glass::{
+    ButtonFace, accent_button, glass_chip, lerp_color, liquid_button, paint_gloss_top,
+};
 use crate::icons::{Icon, IconCache};
 use crate::model::{CellValue, GridState, GridSubTab, SortDir};
 use crate::sql_utils::{
@@ -48,7 +50,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(p.input_bg)
             .stroke(Stroke::new(1.0, p.glass_border))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(p.style.inset_radius))
             .inner_margin(Margin::same(3))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -98,7 +100,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(with_alpha(p.warning, if p.is_light { 22 } else { 26 }))
             .stroke(Stroke::new(0.9, with_alpha(p.warning, if p.is_light { 78 } else { 88 })))
-            .corner_radius(CornerRadius::same(9))
+            .corner_radius(CornerRadius::same(p.style.note_radius))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -116,14 +118,14 @@ pub fn show(
     }
 
     // Filter + Refresh + Export bar
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         icons.show(ui, Icon::Filter, 13.5, p.text_secondary);
         let where_id = egui::Id::unique(("grid_where_filter", tab_id));
         let resp = ui.add(
             TextEdit::singleline(&mut grid.where_filter)
                 .id(where_id)
                 .hint_text("Search all columns (Antos, >10) or SQL WHERE...")
-                .desired_width(300.0),
+                .desired_width((ui.available_width() - 320.0).clamp(132.0, 300.0)),
         );
         if resp.clicked() {
             // Clear any active cell edit so the filter bar keeps focus immediately.
@@ -174,7 +176,7 @@ pub fn show(
     // Editing & Transaction staging toolbar
     if grid.is_editable {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if compact_pill_button(ui, "+ Add Row", p.success, p).clicked()
                 && let Some(res) = &grid.result
             {
@@ -236,7 +238,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(with_alpha(p.danger, if p.is_light { 20 } else { 28 }))
             .stroke(Stroke::new(1.0, with_alpha(p.danger, if p.is_light { 76 } else { 90 })))
-            .corner_radius(CornerRadius::same(10))
+            .corner_radius(CornerRadius::same(p.style.note_radius))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 ui.label(RichText::new(err).monospace().color(p.danger));
@@ -299,7 +301,7 @@ pub fn show(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(p.style.inset_radius))
         .inner_margin(Margin::same(4))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), table_h));
@@ -670,7 +672,7 @@ fn render_editable_cell(
         let base_a = if p.is_light { 16.0 } else { 20.0 };
         ui.painter().rect_filled(
             resp.rect.expand2(vec2(3.0, 1.5)),
-            CornerRadius::same(4),
+            CornerRadius::same(p.style.badge_radius),
             with_alpha(p.accent, (base_a * t_hov) as u8),
         );
     }
@@ -712,7 +714,7 @@ fn show_ddl_view(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(p.style.inset_radius))
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), ui.available_height().max(120.0)));
@@ -740,7 +742,7 @@ fn show_properties_view(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(p.style.inset_radius))
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), 120.0));
@@ -799,35 +801,12 @@ fn show_properties_view(
         });
 }
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
-    )
-}
-
-fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
-    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
-        return;
-    }
-    let inner = rect.shrink(1.0);
-    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
-    let cr = CornerRadius {
-        nw: r.saturating_sub(1),
-        ne: r.saturating_sub(1),
-        sw: 3,
-        se: 3,
-    };
-    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
-}
-
 fn segment_pill(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.8);
     let pad = vec2(12.5, 4.8);
+    if p.liquid() {
+        return liquid_button(ui, p, label, font, pad, ButtonFace::Segment(active));
+    }
     let size = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary)
@@ -869,6 +848,9 @@ fn segment_pill(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> eg
 fn compact_pill_button(ui: &mut egui::Ui, label: &str, tint: Color32, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.3);
     let pad = vec2(10.0, 4.2);
+    if p.liquid() {
+        return liquid_button(ui, p, label, font, pad, ButtonFace::Tinted(tint));
+    }
     let text_size = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), tint)
@@ -927,12 +909,12 @@ fn row_marker_badge(ui: &mut egui::Ui, label: &str, color: Color32, p: &Palette)
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(p.style.badge_radius),
         with_alpha(color, if p.is_light { 28 } else { 38 }),
     );
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(p.style.badge_radius),
         Stroke::new(0.75, with_alpha(color, 95)),
         StrokeKind::Inside,
     );

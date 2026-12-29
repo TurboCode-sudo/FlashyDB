@@ -4,7 +4,7 @@ use eframe::egui::{
 };
 
 use crate::app::FlashyApp;
-use crate::glass::show_glass_box;
+use crate::glass::{ButtonFace, lerp_color, liquid_button, paint_gloss_top, show_glass_box};
 use crate::icons::Icon;
 use crate::model::LogLevel;
 use crate::theme::{Palette, with_alpha};
@@ -17,10 +17,10 @@ pub enum ConsoleTab {
 }
 
 pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
-    let p = app.theme.palette();
+    let p = app.palette;
     let mut run_from_history: Option<String> = None;
 
-    show_glass_box(ui, 20, Margin::symmetric(12, 9), &p, false, |ui| {
+    show_glass_box(ui, Margin::symmetric(12, 9), &p, false, |ui| {
         ui.set_min_size(vec2(ui.available_width(), ui.available_height()));
 
         // Sleek Log | History segmented pill bar
@@ -28,7 +28,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
             egui::Frame::NONE
                 .fill(p.input_bg)
                 .stroke(Stroke::new(1.0, p.glass_border))
-                .corner_radius(CornerRadius::same(14))
+                .corner_radius(CornerRadius::same(p.style.inset_radius))
                 .inner_margin(Margin::same(2))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -111,7 +111,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                 let row_painter = ui.painter().clone();
                                 let bg_idx = row_painter.add(egui::Shape::Noop);
                                 let fr = egui::Frame::NONE
-                                    .corner_radius(CornerRadius::same(5))
+                                    .corner_radius(CornerRadius::same(p.style.row_radius))
                                     .inner_margin(Margin::symmetric(6, 2))
                                     .show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
@@ -177,7 +177,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                         bg_idx,
                                         egui::Shape::rect_filled(
                                             fr.response.rect,
-                                            CornerRadius::same(5),
+                                            CornerRadius::same(p.style.row_radius),
                                             bg,
                                         ),
                                     );
@@ -204,7 +204,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                 let row_painter = ui.painter().clone();
                                 let bg_idx = row_painter.add(egui::Shape::Noop);
                                 let fr = egui::Frame::NONE
-                                    .corner_radius(CornerRadius::same(5))
+                                    .corner_radius(CornerRadius::same(p.style.row_radius))
                                     .inner_margin(Margin::symmetric(6, 3))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
@@ -279,7 +279,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                         bg_idx,
                                         egui::Shape::rect_filled(
                                             fr.response.rect,
-                                            CornerRadius::same(5),
+                                            CornerRadius::same(p.style.row_radius),
                                             bg,
                                         ),
                                     );
@@ -296,35 +296,12 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
     }
 }
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
-    )
-}
-
-fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
-    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
-        return;
-    }
-    let inner = rect.shrink(1.0);
-    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
-    let cr = CornerRadius {
-        nw: r.saturating_sub(1),
-        ne: r.saturating_sub(1),
-        sw: 3,
-        se: 3,
-    };
-    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
-}
-
 fn segment_pill(ui: &mut egui::Ui, label: &str, active: bool, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.5);
     let pad = vec2(12.0, 4.0);
+    if p.liquid() {
+        return liquid_button(ui, p, label, font, pad, ButtonFace::Segment(active));
+    }
     let size = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary)
@@ -370,12 +347,12 @@ fn severity_pill(ui: &mut egui::Ui, text: &str, color: Color32, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::hover());
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(p.style.badge_radius),
         with_alpha(color, if p.is_light { 24 } else { 32 }),
     );
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(p.style.badge_radius),
         Stroke::new(0.75, with_alpha(color, 85)),
         StrokeKind::Inside,
     );
@@ -385,6 +362,9 @@ fn severity_pill(ui: &mut egui::Ui, text: &str, color: Color32, p: &Palette) {
 fn load_pill(ui: &mut egui::Ui, label: &str, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(10.8);
     let pad = vec2(9.5, 2.8);
+    if p.liquid() {
+        return liquid_button(ui, p, label, font, pad, ButtonFace::Tinted(p.accent));
+    }
     let text_size = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), p.accent)

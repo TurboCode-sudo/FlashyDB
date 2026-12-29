@@ -4,7 +4,9 @@ use eframe::egui::{
 };
 use uuid::Uuid;
 
-use crate::glass::{accent_button, glass_chip};
+use crate::glass::{
+    ButtonFace, accent_button, glass_chip, lerp_color, liquid_button, paint_gloss_top,
+};
 use crate::icons::{Icon, IconCache};
 use crate::model::{ConnectionConfig, DatabaseSchemaTree, QueryResult, SqlEditorState};
 use crate::sql_utils::{
@@ -48,7 +50,7 @@ pub fn show(
     };
 
     // Toolbar
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let can_run = selected_conn
             .map(|id| active_conn_ids.contains(&id))
             .unwrap_or(false)
@@ -88,6 +90,7 @@ pub fn show(
         egui::ComboBox::from_id_salt(("tab_conn", tab_id))
             .selected_text(RichText::new(conn_label).size(12.0).color(p.text_primary))
             .width(175.0)
+            .truncate()
             .show_ui(ui, |ui| {
                 for c in connections {
                     let label = if active_conn_ids.contains(&c.id) {
@@ -112,6 +115,7 @@ pub fn show(
             egui::ComboBox::from_id_salt(("tab_schema", tab_id))
                 .selected_text(RichText::new(s_label).size(12.0).color(p.text_secondary))
                 .width(130.0)
+                .truncate()
                 .show_ui(ui, |ui| {
                     for s in tree.schema_names() {
                         if ui.selectable_value(&mut schema_val, s.clone(), &s).changed() {
@@ -148,7 +152,9 @@ pub fn show(
             {
                 action.open_file = true;
             }
-            key_hint(ui, "Ctrl+Enter", p);
+            if ui.available_width() >= 78.0 {
+                key_hint(ui, "Ctrl+Enter", p);
+            }
         });
     });
 
@@ -156,7 +162,7 @@ pub fn show(
 
     // Editor surface (single crisp translucent layer, no nested opaque glass box)
     let total_h = ui.available_height();
-    let editor_h = (total_h * 0.44).clamp(130.0, (total_h - 110.0).max(130.0));
+    let editor_h = (total_h * 0.44).max(76.0);
     let font_size = 13.0;
     let p_copy = *p;
 
@@ -192,7 +198,7 @@ pub fn show(
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(p.style.inset_radius))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_min_size(vec2(ui.available_width(), editor_h));
@@ -213,7 +219,7 @@ pub fn show(
                                 RichText::new(gutter_text)
                                     .monospace()
                                     .size(font_size)
-                                    .color(with_alpha(p.text_muted, 195)),
+                                    .color(p.text_muted),
                             )
                             .selectable(false),
                         );
@@ -315,7 +321,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(p.glass_fill_strong)
             .stroke(Stroke::new(1.0, p.glass_border))
-            .corner_radius(CornerRadius::same(14))
+            .corner_radius(CornerRadius::same(p.style.inset_radius))
             .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -374,7 +380,7 @@ pub fn show(
         egui::Frame::NONE
             .fill(with_alpha(p.danger, if p.is_light { 20 } else { 28 }))
             .stroke(Stroke::new(1.0, with_alpha(p.danger, if p.is_light { 76 } else { 90 })))
-            .corner_radius(CornerRadius::same(10))
+            .corner_radius(CornerRadius::same(p.style.note_radius))
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -386,9 +392,11 @@ pub fn show(
         render_result_table(ui, tab_id, res, p);
     } else {
         ui.vertical_centered(|ui| {
-            ui.add_space(28.0);
-            icons.show(ui, Icon::Code, 22.0, with_alpha(p.text_muted, 160));
-            ui.add_space(6.0);
+            if ui.available_height() >= 90.0 {
+                ui.add_space(28.0);
+                icons.show(ui, Icon::Code, 22.0, p.text_muted);
+                ui.add_space(6.0);
+            }
             ui.label(
                 RichText::new("Run a query with Ctrl+Enter or the Run button")
                     .size(12.2)
@@ -420,7 +428,7 @@ fn render_result_table(ui: &mut egui::Ui, tab_id: Uuid, res: &QueryResult, p: &P
     egui::Frame::NONE
         .fill(p.input_bg)
         .stroke(Stroke::new(1.0, p.glass_border))
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(CornerRadius::same(p.style.inset_radius))
         .inner_margin(Margin::same(6))
         .show(ui, |ui| {
             let avail_h = ui.available_height().max(80.0);
@@ -549,35 +557,12 @@ fn vertical_hairline(ui: &mut egui::Ui, color: Color32) {
     );
 }
 
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
-    )
-}
-
-fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
-    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
-        return;
-    }
-    let inner = rect.shrink(1.0);
-    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
-    let cr = CornerRadius {
-        nw: r.saturating_sub(1),
-        ne: r.saturating_sub(1),
-        sw: 3,
-        se: 3,
-    };
-    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
-}
-
 fn glass_pill_button(ui: &mut egui::Ui, text: &str, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.8);
     let pad = vec2(11.0, 5.5);
+    if p.liquid() {
+        return liquid_button(ui, p, text, font, pad, ButtonFace::Neutral);
+    }
     let text_size = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), p.text_primary)
@@ -638,6 +623,9 @@ fn autocomplete_pill(
 ) -> egui::Response {
     let font = egui::FontId::monospace(11.0);
     let pad = vec2(9.0, 3.2);
+    if p.liquid() {
+        return liquid_button(ui, p, text, font, pad, ButtonFace::Segment(selected));
+    }
     let (rect, resp) = ui.allocate_exact_size(
         ui.painter()
             .layout_no_wrap(text.to_owned(), font.clone(), p.text_primary)

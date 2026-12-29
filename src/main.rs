@@ -7,6 +7,7 @@ mod icons;
 mod model;
 mod session;
 mod sql_utils;
+mod style;
 mod theme;
 mod ui;
 mod vault;

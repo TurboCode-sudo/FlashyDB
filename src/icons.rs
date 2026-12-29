@@ -334,41 +334,27 @@ impl IconCache {
         let pad = 5.5;
         let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + pad * 2.0), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), tooltip));
         let t_hover = ui
             .ctx()
-            .animate_bool_with_time(resp.id.with("hov"), resp.hovered(), 0.13);
+            .animate_bool_with_time(resp.id.with("hov"), resp.hovered() || resp.has_focus(), ui.style().animation_time);
         let t_press = ui
             .ctx()
-            .animate_bool_with_time(resp.id.with("prs"), resp.is_pointer_button_down_on(), 0.08);
-        let cr = egui::CornerRadius::same(12);
+            .animate_bool_with_time(resp.id.with("prs"), resp.is_pointer_button_down_on(), crate::style::StyleTokens::PRESS_TIME);
+        let cr = ui.visuals().widgets.hovered.corner_radius;
         let bg_a = (t_hover * 26.0 + t_press * 22.0).clamp(0.0, 255.0) as u8;
         let bd_a = (t_hover * 52.0 + t_press * 38.0).clamp(0.0, 255.0) as u8;
         if bg_a > 0 {
-            ui.painter().rect_filled(
-                rect,
-                cr,
-                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), bg_a),
-            );
-            let inner = rect.shrink(1.0);
-            let top_rect = egui::Rect::from_min_max(
-                inner.min,
-                egui::pos2(inner.max.x, inner.center().y + 0.5),
-            );
-            let gloss_a = (t_hover * 26.0 * (1.0 - t_press * 0.5)).clamp(0.0, 255.0) as u8;
-            if gloss_a > 0 {
-                ui.painter().rect_filled(
-                    top_rect,
-                    egui::CornerRadius { nw: 11, ne: 11, sw: 3, se: 3 },
-                    Color32::from_rgba_unmultiplied(255, 255, 255, gloss_a),
-                );
-            }
+            let hover = &ui.visuals().widgets.hovered;
+            let fill = hover
+                .bg_fill
+                .gamma_multiply(t_hover)
+                .lerp_to_gamma(ui.visuals().selection.bg_fill, t_press);
+            ui.painter().rect_filled(rect, cr, fill);
             ui.painter().rect_stroke(
                 rect,
                 cr,
-                egui::Stroke::new(
-                    1.0,
-                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), bd_a),
-                ),
+                egui::Stroke::new(1.0, crate::theme::with_alpha(color, bd_a)),
                 egui::StrokeKind::Inside,
             );
         }

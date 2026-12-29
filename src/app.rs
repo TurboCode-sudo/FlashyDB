@@ -5,7 +5,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 use uuid::Uuid;
 
 use crate::db::{DbBridge, DbCommand, DbEvent};
-use crate::glass::{paint_accent_glow, paint_ambient_backdrop_rounded, show_glass_box};
+use crate::glass::{lerp_color, paint_accent_glow, paint_ambient_backdrop_rounded, show_glass_box};
 use crate::icons::{Icon, IconCache};
 use crate::model::{
     ActiveConnectionState, ConnectionConfig, DbEngine, GridState, LogEntry, LogLevel,
@@ -21,7 +21,7 @@ use crate::ui::{console, dialogs, editor, grid, navigator, topbar};
 use crate::vault::Vault;
 
 pub struct FlashyApp {
-    pub theme: ThemeId,
+    pub palette: crate::theme::Palette,
     pub session: SessionState,
     pub vault: Vault,
     pub icons: IconCache,
@@ -51,7 +51,7 @@ pub struct FlashyApp {
     pub vault_pw_confirm: String,
     pub vault_error: Option<String>,
 
-    last_applied_theme: Option<ThemeId>,
+    last_appearance: Option<(ThemeId, crate::style::StyleId)>,
     #[cfg(target_os = "windows")]
     last_win_corner_state: Option<(bool, i32, i32, u32)>,
 }
@@ -70,7 +70,7 @@ impl FlashyApp {
         }
 
         let session = load_session();
-        let theme = session.theme;
+
         let cfg_dir = config_dir();
         let mut vault = Vault::new(&cfg_dir);
         let _ = vault.auto_unlock_if_possible();
@@ -103,7 +103,7 @@ impl FlashyApp {
 
         let db = DbBridge::spawn(cc.egui_ctx.clone());
         let mut app = Self {
-            theme,
+            palette: session.theme.palette(),
             session,
             vault,
             icons: IconCache::new(),
@@ -126,7 +126,7 @@ impl FlashyApp {
             vault_pw_input: String::new(),
             vault_pw_confirm: String::new(),
             vault_error: None,
-            last_applied_theme: None,
+            last_appearance: None,
             #[cfg(target_os = "windows")]
             last_win_corner_state: None,
         };
@@ -174,7 +174,6 @@ impl FlashyApp {
     }
 
     pub fn save_session_quiet(&mut self) {
-        self.session.theme = self.theme;
         self.session.active_tab = self.active_tab;
         self.session.tabs = self
             .tabs
@@ -705,11 +704,14 @@ impl eframe::App for FlashyApp {
         let ctx = ui.ctx().clone();
         self.drain_db_events();
 
-        let p = self.theme.palette();
-        if self.last_applied_theme != Some(self.theme) {
-            apply_egui_theme(&ctx, &p);
-            self.last_applied_theme = Some(self.theme);
+        let appearance = (self.session.theme, self.session.style);
+        if self.last_appearance != Some(appearance) {
+            self.palette = self.session.style.resolve(self.session.theme);
+            apply_egui_theme(&ctx, &self.palette);
+            ui.set_style(ctx.global_style());
+            self.last_appearance = Some(appearance);
         }
+        let p = self.palette;
 
         // Paint live animated multi-hue liquid glass backdrop.
         // On Windows, DWM / window region clips native rounded corners cleanly with zero
@@ -836,6 +838,7 @@ impl eframe::App for FlashyApp {
                     corner_radius: r_0,
                     time,
                     mode: 3,
+                    optics: p.optics(false),
                     is_light: p.is_light,
                     bg_base: p.bg_base,
                     mesh_a: p.mesh_a,
@@ -926,22 +929,12 @@ impl eframe::App for FlashyApp {
 
         // Frameless window edge/corner resize handles (active when not maximized)
         handle_frameless_resize(&ctx);
+        p.focus_ring(&ctx);
     }
 
     fn on_exit(&mut self) {
         self.save_session_quiet();
     }
-}
-
-fn lerp_color32(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    egui::Color32::from_rgba_unmultiplied(
-        ch(a.r(), b.r()),
-        ch(a.g(), b.g()),
-        ch(a.b(), b.b()),
-        ch(a.a(), b.a()),
-    )
 }
 
 #[cfg(target_os = "windows")]
@@ -1178,7 +1171,7 @@ impl FlashyApp {
     fn show_central_workspace(&mut self, ui: &mut egui::Ui, p: &crate::theme::Palette) {
         let mut close_idx: Option<usize> = None;
 
-        show_glass_box(ui, 20, Margin::same(14), p, false, |ui| {
+        show_glass_box(ui, Margin::same(14), p, false, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), ui.available_height()));
 
             // Unified tab strip with smooth hover/active/close animations
@@ -1209,14 +1202,14 @@ impl FlashyApp {
                     );
 
                     let idle_bg = egui::Color32::TRANSPARENT;
-                    let hover_bg = with_alpha(p.glass_fill_hover, if p.is_light { 185 } else { 110 });
-                    let bg = lerp_color32(
-                        lerp_color32(idle_bg, hover_bg, hover_t * (1.0 - active_t)),
+                    let hover_bg = p.glass_fill_hover;
+                    let bg = lerp_color(
+                        lerp_color(idle_bg, hover_bg, hover_t * (1.0 - active_t)),
                         p.accent_soft,
                         active_t,
                     );
-                    let border_col = lerp_color32(
-                        lerp_color32(
+                    let border_col = lerp_color(
+                        lerp_color(
                             p.glass_border,
                             with_alpha(p.accent, 110),
                             hover_t * 0.65,
@@ -1228,16 +1221,26 @@ impl FlashyApp {
                     if let Some(r) = prev_rect {
                         let glow_s = (active_t * 0.55 + hover_t * 0.20).clamp(0.0, 0.70);
                         if glow_s > 0.01 {
-                            paint_accent_glow(ui.painter(), r, 8, p.accent, glow_s);
+                            paint_accent_glow(
+                                ui.painter(),
+                                r,
+                                p.style.tab_radius,
+                                p.accent,
+                                glow_s,
+                            );
                         }
                     }
 
-                    let icon_col = lerp_color32(
-                        lerp_color32(p.text_secondary, p.text_primary, hover_t),
+                    let icon_col = lerp_color(
+                        lerp_color(p.text_secondary, p.text_primary, hover_t),
                         p.accent,
                         active_t,
                     );
-                    let text_col = lerp_color32(p.text_secondary, p.text_primary, (active_t + hover_t * 0.75).min(1.0));
+                    let text_col = lerp_color(
+                        p.text_secondary,
+                        p.text_primary,
+                        (active_t + hover_t * 0.75).min(1.0),
+                    );
 
                     let close_alpha = (0.35 + active_t * 0.65 + hover_t * 0.65).clamp(0.0, 1.0);
                     let close_col = with_alpha(p.text_muted, (p.text_muted.a() as f32 * close_alpha).round() as u8);
@@ -1245,7 +1248,7 @@ impl FlashyApp {
                     let tab_resp = egui::Frame::NONE
                         .fill(bg)
                         .stroke(Stroke::new(1.0, border_col))
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(p.style.tab_radius))
                         .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1327,18 +1330,24 @@ impl FlashyApp {
             let tab = &mut self.tabs[self.active_tab];
             match &mut tab.content {
                 TabContent::SqlEditor(ed) => {
-                    let act = editor::show(
-                        ui,
-                        tab_id,
-                        ed,
-                        tab_conn,
-                        &tab_schema,
-                        &self.session.connections,
-                        &active_conn_ids,
-                        active_tree.as_ref(),
-                        &mut self.icons,
-                        p,
-                    );
+                    let act = egui::ScrollArea::both()
+                        .id_salt(("editor_workspace", tab_id))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            editor::show(
+                                ui,
+                                tab_id,
+                                ed,
+                                tab_conn,
+                                &tab_schema,
+                                &self.session.connections,
+                                &active_conn_ids,
+                                active_tree.as_ref(),
+                                &mut self.icons,
+                                p,
+                            )
+                        })
+                        .inner;
                     if let Some(new_c) = act.new_connection {
                         tab.connection_id = Some(new_c);
                         should_save_session = true;
@@ -1400,7 +1409,11 @@ impl FlashyApp {
                     }
                 }
                 TabContent::TableGrid(g) => {
-                    let act = grid::show(ui, tab_id, g, &mut self.icons, p);
+                    let act = egui::ScrollArea::both()
+                        .id_salt(("grid_workspace", tab_id))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| grid::show(ui, tab_id, g, &mut self.icons, p))
+                        .inner;
                     if let Some(ps) = act.page_size_changed {
                         self.session.default_page_size = ps;
                         should_save_session = true;

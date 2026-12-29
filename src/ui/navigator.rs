@@ -2,7 +2,9 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, ScrollArea, Se
 use uuid::Uuid;
 
 use crate::app::FlashyApp;
-use crate::glass::{accent_button, show_glass_box};
+use crate::glass::{
+    ButtonFace, accent_button, lerp_color, liquid_button, paint_gloss_top, show_glass_box,
+};
 use crate::icons::Icon;
 use crate::model::{TableInfo, TableKind};
 use crate::theme::{Palette, with_alpha};
@@ -22,7 +24,7 @@ enum NavAction {
 }
 
 pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
-    let p = app.theme.palette();
+    let p = app.palette;
     let mut actions: Vec<NavAction> = Vec::new();
     let mut add_conn = false;
 
@@ -34,7 +36,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
         .map(|c| c.id)
         .collect();
 
-    show_glass_box(ui, 20, Margin::same(12), &p, false, |ui| {
+    show_glass_box(ui, Margin::same(12), &p, false, |ui| {
         ui.set_min_size(vec2(ui.available_width(), ui.available_height()));
 
         // Header
@@ -253,7 +255,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                         &row_painter,
                         row_bg_idx,
                         hdr_rect,
-                        CornerRadius::same(8),
+                        CornerRadius::same(p.style.tab_radius),
                         base_bg,
                         p.glass_fill_hover,
                         header_id.with("row_hov"),
@@ -327,7 +329,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                 &db_painter,
                                 db_bg_idx,
                                 db_rect,
-                                CornerRadius::same(6),
+                                CornerRadius::same(p.style.row_radius),
                                 Color32::TRANSPARENT,
                                 p.glass_fill_hover,
                                 db_id.with("row_hov"),
@@ -371,7 +373,7 @@ pub fn show(app: &mut FlashyApp, ui: &mut egui::Ui) {
                                         &sch_painter,
                                         sch_bg_idx,
                                         sch_rect,
-                                        CornerRadius::same(6),
+                                        CornerRadius::same(p.style.row_radius),
                                         Color32::TRANSPARENT,
                                         p.glass_fill_hover,
                                         schema_id.with("row_hov"),
@@ -538,7 +540,7 @@ fn render_table_group(
                     &tbl_painter,
                     bg_idx,
                     tbl_rect,
-                    CornerRadius::same(6),
+                    CornerRadius::same(p.style.row_radius),
                     Color32::TRANSPARENT,
                     p.glass_fill_hover,
                     tid.with("row_hov"),
@@ -604,7 +606,7 @@ fn micro_badge(ui: &mut egui::Ui, text: &str, color: Color32, p: &Palette) {
     let pad = vec2(4.0, 1.2);
     let size = galley.size() + pad * 2.0;
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let cr = CornerRadius::same(4);
+    let cr = CornerRadius::same(p.style.badge_radius);
     let fill_a = if p.is_light { 24 } else { 32 };
     let border_a = if p.is_light { 62 } else { 70 };
     ui.painter().rect_filled(rect, cr, with_alpha(color, fill_a));
@@ -638,22 +640,11 @@ fn tinted_note(ui: &mut egui::Ui, msg: &str, color: Color32, p: &Palette) {
     egui::Frame::NONE
         .fill(fill)
         .stroke(Stroke::new(0.8, stroke))
-        .corner_radius(CornerRadius::same(7))
+        .corner_radius(CornerRadius::same(p.style.row_radius))
         .inner_margin(Margin::symmetric(7, 4))
         .show(ui, |ui| {
             ui.label(RichText::new(msg).size(10.8).color(color));
         });
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let inv = 1.0 - t;
-    Color32::from_rgba_unmultiplied(
-        (a.r() as f32 * inv + b.r() as f32 * t) as u8,
-        (a.g() as f32 * inv + b.g() as f32 * t) as u8,
-        (a.b() as f32 * inv + b.b() as f32 * t) as u8,
-        (a.a() as f32 * inv + b.a() as f32 * t) as u8,
-    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -674,24 +665,12 @@ fn paint_row_bg(
     }
 }
 
-fn paint_gloss_top(painter: &egui::Painter, rect: egui::Rect, r: u8, alpha: u8) {
-    if alpha == 0 || rect.height() < 6.0 || rect.width() < 6.0 {
-        return;
-    }
-    let inner = rect.shrink(1.0);
-    let top_rect = egui::Rect::from_min_max(inner.min, pos2(inner.max.x, inner.center().y + 1.0));
-    let cr = CornerRadius {
-        nw: r.saturating_sub(1),
-        ne: r.saturating_sub(1),
-        sw: 3,
-        se: 3,
-    };
-    painter.rect_filled(top_rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, alpha));
-}
-
 fn subtle_pill_button(ui: &mut egui::Ui, text: &str, color: Color32, p: &Palette) -> egui::Response {
     let font = egui::FontId::proportional(11.2);
     let pad = vec2(10.0, 4.0);
+    if p.liquid() {
+        return liquid_button(ui, p, text, font, pad, ButtonFace::Tinted(color));
+    }
     let text_size = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font.clone(), color)

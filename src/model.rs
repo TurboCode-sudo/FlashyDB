@@ -422,6 +422,8 @@ pub struct SavedTab {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionState {
     pub theme: ThemeId,
+    #[serde(default)]
+    pub style: crate::style::StyleId,
     pub connections: Vec<ConnectionConfig>,
     pub tabs: Vec<SavedTab>,
     pub active_tab: usize,
@@ -436,6 +438,7 @@ impl Default for SessionState {
     fn default() -> Self {
         Self {
             theme: ThemeId::Dark,
+            style: Default::default(),
             connections: Vec::new(),
             tabs: vec![SavedTab {
                 title: "Query 1".into(),
